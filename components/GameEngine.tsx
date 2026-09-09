@@ -3,6 +3,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { LanguageConfig, WordObject, Language, InterfaceLanguage } from '../types';
 import { decomposeHangul, UI_STRINGS } from '../constants';
 import VirtualKeyboard from './VirtualKeyboard';
+import { isModifierKey } from '../utils/keyboard';
 import { PenkoMascot } from './PenkoMascot';
 import { audioService } from '../services/audioService';
 import { multiplayerService, MultiplayerPlayer } from '../services/multiplayerService';
@@ -250,6 +251,12 @@ const GameEngine: React.FC<GameEngineProps> = ({ language, showHands, uiLanguage
 
   // Unified input processing logic
   const processInput = (code: string, key: string | null, isShift: boolean, isVirtualTap: boolean = false) => {
+    // Guard both physical keys and virtual taps before any sound or scoring.
+    if (isModifierKey(code, key)) {
+      setLastPressed(code || key);
+      setTimeout(() => setLastPressed(null), 200);
+      return;
+    }
     
     // Play normal switch click sound
     audioService.playKey();
@@ -377,12 +384,6 @@ const GameEngine: React.FC<GameEngineProps> = ({ language, showHands, uiLanguage
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    // Ignore modifiers only
-    if (['ShiftLeft', 'ShiftRight', 'ControlLeft', 'AltLeft'].includes(e.code)) {
-       setLastPressed(e.code);
-       setTimeout(() => setLastPressed(null), 200);
-       return;
-    }
     processInput(e.code, e.key, e.shiftKey, false);
   };
 
