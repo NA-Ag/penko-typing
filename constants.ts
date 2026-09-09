@@ -46,6 +46,17 @@ const JONGSUNG = [
   '', 'ㄱ', 'ㄲ', 'ㄳ', 'ㄴ', 'ㄵ', 'ㄶ', 'ㄷ', 'ㄹ', 'ㄺ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ', 'ㄿ', 'ㅀ', 'ㅁ', 'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'
 ];
 
+// Compound vowels and final clusters require two physical keys in Dubeolsik.
+// Keep shifted jamo (e.g. ㄲ, ㅆ, ㅒ, ㅖ) intact for the existing shift mappings.
+const COMPOUND_JAMO: Record<string, string> = {
+  'ㅘ': 'ㅗㅏ', 'ㅙ': 'ㅗㅐ', 'ㅚ': 'ㅗㅣ',
+  'ㅝ': 'ㅜㅓ', 'ㅞ': 'ㅜㅔ', 'ㅟ': 'ㅜㅣ', 'ㅢ': 'ㅡㅣ',
+  'ㄳ': 'ㄱㅅ', 'ㄵ': 'ㄴㅈ', 'ㄶ': 'ㄴㅎ',
+  'ㄺ': 'ㄹㄱ', 'ㄻ': 'ㄹㅁ', 'ㄼ': 'ㄹㅂ', 'ㄽ': 'ㄹㅅ',
+  'ㄾ': 'ㄹㅌ', 'ㄿ': 'ㄹㅍ', 'ㅀ': 'ㄹㅎ', 'ㅄ': 'ㅂㅅ'
+};
+
+// Convert precomposed syllables into two-set keystroke jamo; preserve other text.
 export const decomposeHangul = (text: string): string => {
   let result = '';
   for (let i = 0; i < text.length; i++) {
@@ -56,8 +67,8 @@ export const decomposeHangul = (text: string): string => {
       const medial = Math.floor((offset % 588) / 28);
       const final = offset % 28;
       
-      result += CHOSUNG[initial] + JUNGSUNG[medial];
-      if (final > 0) result += JONGSUNG[final];
+      result += CHOSUNG[initial] + (COMPOUND_JAMO[JUNGSUNG[medial]] ?? JUNGSUNG[medial]);
+      if (final > 0) result += COMPOUND_JAMO[JONGSUNG[final]] ?? JONGSUNG[final];
     } else {
       result += text[i];
     }
