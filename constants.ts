@@ -46,6 +46,17 @@ const JONGSUNG = [
   '', 'ㄱ', 'ㄲ', 'ㄳ', 'ㄴ', 'ㄵ', 'ㄶ', 'ㄷ', 'ㄹ', 'ㄺ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ', 'ㄿ', 'ㅀ', 'ㅁ', 'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'
 ];
 
+// Compound vowels and final clusters require two physical keys in Dubeolsik.
+// Keep shifted jamo (e.g. ㄲ, ㅆ, ㅒ, ㅖ) intact for the existing shift mappings.
+const COMPOUND_JAMO: Record<string, string> = {
+  'ㅘ': 'ㅗㅏ', 'ㅙ': 'ㅗㅐ', 'ㅚ': 'ㅗㅣ',
+  'ㅝ': 'ㅜㅓ', 'ㅞ': 'ㅜㅔ', 'ㅟ': 'ㅜㅣ', 'ㅢ': 'ㅡㅣ',
+  'ㄳ': 'ㄱㅅ', 'ㄵ': 'ㄴㅈ', 'ㄶ': 'ㄴㅎ',
+  'ㄺ': 'ㄹㄱ', 'ㄻ': 'ㄹㅁ', 'ㄼ': 'ㄹㅂ', 'ㄽ': 'ㄹㅅ',
+  'ㄾ': 'ㄹㅌ', 'ㄿ': 'ㄹㅍ', 'ㅀ': 'ㄹㅎ', 'ㅄ': 'ㅂㅅ'
+};
+
+// Convert precomposed syllables into two-set keystroke jamo; preserve other text.
 export const decomposeHangul = (text: string): string => {
   let result = '';
   for (let i = 0; i < text.length; i++) {
@@ -56,8 +67,8 @@ export const decomposeHangul = (text: string): string => {
       const medial = Math.floor((offset % 588) / 28);
       const final = offset % 28;
       
-      result += CHOSUNG[initial] + JUNGSUNG[medial];
-      if (final > 0) result += JONGSUNG[final];
+      result += CHOSUNG[initial] + (COMPOUND_JAMO[JUNGSUNG[medial]] ?? JUNGSUNG[medial]);
+      if (final > 0) result += COMPOUND_JAMO[JONGSUNG[final]] ?? JONGSUNG[final];
     } else {
       result += text[i];
     }
@@ -301,7 +312,9 @@ const koreanMap: LanguageConfig = {
     "안녕하세요", "감사합니다", "사랑해요", "죄송합니다", "반갑습니다", "어떻게", "무엇을", "누구", "언제", "어디서",
     "학교", "병원", "경찰서", "도서관", "식당", "카페", "시장", "가게", "집", "회사",
     "컴퓨터", "핸드폰", "텔레비전", "냉장고", "자동차", "버스", "지하철", "비행기", "자전거", "기차",
-    "봄", "여름", "가을", "겨울", "하늘", "바다", "산", "강", "나무", "꽃"
+    "봄", "여름", "가을", "겨울", "하늘", "바다", "산", "강", "나무", "꽃",
+    "넋", "앉다", "많다", "닭", "읽다", "삶", "여덟", "외곬", "핥다", "읊다", "싫다", "값",
+    "토끼", "딸기", "뿌리", "쌀", "찌개", "얘기", "시계", "낚시", "깻잎"
   ],
   mappings: [
     { code: 'KeyQ', label: 'Q', char: 'ㅂ', shiftChar: 'ㅃ' },
