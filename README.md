@@ -2,13 +2,13 @@
 
 **Master non-Latin keyboard layouts through retro arcade-style typing games.**
 
-A free, offline-first typing game designed to help you learn and practice typing in Korean Hangul, Russian Cyrillic, Japanese Kana, Greek, Arabic, Hebrew, and more. Perfect for language learners, polyglots, and anyone wanting to expand their keyboard skills beyond QWERTY.
+A free, offline-first typing game designed to help you learn and practice typing in Korean Hangul, Russian and Ukrainian Cyrillic, Japanese Kana, Chinese Bopomofo, Arabic, Hebrew, and more. Perfect for language learners, polyglots, and anyone wanting to expand their keyboard skills beyond QWERTY.
 
 ---
 
 ## Why Penko Typing?
 
-- **13 Non-Latin Keyboards** - Learn Korean, Russian, Japanese, Greek, Arabic, Hebrew, Thai, Hindi, and more
+- **14 Keyboard Layouts** - Learn Korean, Russian, Ukrainian, Japanese, Chinese, Arabic, Hebrew, Turkish, and more
 - **100% Free & Open Source** - No subscriptions, no ads, no tracking
 - **Retro Arcade Aesthetic** - Nostalgic 8-bit gaming experience
 - **Offline-First** - Works completely offline as a PWA
@@ -20,20 +20,21 @@ A free, offline-first typing game designed to help you learn and practice typing
 
 ## Features
 
-### Keyboard Layouts (13 Languages)
+### Keyboard Layouts (14 Languages)
 - **English** (QWERTY)
 - **Spanish** (Español - QWERTY with Ñ)
 - **French** (Français - AZERTY)
 - **German** (Deutsch - QWERTZ)
-- **Korean** (한국어 - Hangul 2-Set)
-- **Russian** (Русский - Cyrillic)
-- **Japanese** (日本語 - Hiragana/Katakana)
-- **Greek** (Ελληνικά - Greek alphabet)
+- **Italian** (Italiano)
+- **Portuguese** (Português - ABNT2, accents as dead keys)
+- **Turkish** (Türkçe Q)
+- **Russian** (Русский - JCUKEN)
+- **Ukrainian** (Українська)
 - **Arabic** (العربية - RTL layout)
 - **Hebrew** (עברית - RTL layout)
-- **Thai** (ไทย - Kedmanee layout)
-- **Hindi** (हिन्दी - Devanagari)
-- **Ukrainian** (Українська - Cyrillic)
+- **Korean** (한국어 - Hangul 2-Set)
+- **Japanese** (日本語 - JIS Kana input)
+- **Chinese** (中文 - Bopomofo)
 
 ### Learning Tools
 - **Finger Mapping** - Visual guide showing which finger types each key
@@ -49,9 +50,9 @@ A free, offline-first typing game designed to help you learn and practice typing
 - **Manual/Tutorial** - Learn keyboard layouts and finger positions
 
 ### Interface
-- **Multilingual UI** - Interface available in English, Spanish, French, German, Korean, Russian, Japanese, Greek, Arabic, Hebrew, Thai, Hindi, Ukrainian
+- **Multilingual UI** - Interface available in English, Spanish, French, German, Italian, Portuguese, Russian, Korean, Japanese, Chinese, Arabic and Hebrew
 - **Retro Design** - Classic arcade terminal aesthetic with cyan/slate color scheme
-- **Responsive** - Works on desktop and tablet (keyboard required)
+- **Responsive** - Works on desktop, tablets and phones (tap the on-screen keyboard, or click it with a mouse)
 
 ---
 
@@ -79,7 +80,25 @@ A free, offline-first typing game designed to help you learn and practice typing
 npm run build
 ```
 
-The built files will be in the `dist` directory, ready to be deployed to any static hosting service.
+The built files will be in the `dist` directory, ready to be deployed to any static hosting service. `npm run build` type-checks first; `npm run typecheck` runs the check on its own.
+
+### Multiplayer (optional)
+
+Multiplayer duels are peer-to-peer over WebRTC ([y-webrtc](https://github.com/yjs/y-webrtc)). Players only need a signaling server to find each other; no game data goes through it, and signaling traffic is encrypted with the room code.
+
+The old public y-webrtc signaling servers have been shut down, so you need to run your own and point the build at it:
+
+```bash
+# Run a signaling server (any host that supports WebSockets)
+PORT=4444 node node_modules/y-webrtc/bin/server.js
+
+# Build against it (comma-separate several servers)
+VITE_SIGNALING_URLS=wss://signaling.example.org npm run build
+```
+
+For the GitHub Pages deploy, set a repository variable named `VITE_SIGNALING_URLS` (Settings → Secrets and variables → Actions → Variables). When it is empty the multiplayer button is hidden.
+
+The host picks the layout and lesson level; everyone in the room gets the same words. Friends can join by typing the 6-character room code, scanning the QR code, or opening the `?room=CODE` link.
 
 ### Install as PWA
 
@@ -95,31 +114,29 @@ When running in a browser, you can install Penko Typing as a desktop or mobile a
 1. **Select Language** - Choose which keyboard layout you want to practice
 2. **Optional: Toggle Hands** - Show/hide hand visualization
 3. **Start Game** - Click "Start" to begin
-4. **Type Words** - Words fall from the top - type them before they reach the bottom
+4. **Type Words** - Type the highlighted character; the virtual keyboard and hand guide show which key and finger to use
 5. **Track Progress** - Watch your WPM and score increase
 6. **Save Score** - Enter your 3-letter arcade name to save to leaderboard
 
 ### Controls
-- **Type** - Use keyboard to type falling words
+- **Type** - Use your keyboard, or tap/click the on-screen keys
 - **ESC** - Exit game and return to menu
-- **Toggle Hands** - Show/hide finger guide during gameplay
+- **Toggle Hands** - Show/hide the finger guide from the main menu
 
 ---
 
 ## Supported Keyboards
 
 Each language uses authentic keyboard layouts:
-- **QWERTY** - English, Spanish
+- **QWERTY** - English, Spanish, Italian, Portuguese (ABNT2), Turkish (Q)
 - **AZERTY** - French
 - **QWERTZ** - German
-- **Hangul** - Korean (2-Set layout)
-- **Cyrillic** - Russian, Ukrainian
-- **Kana** - Japanese (Hiragana/Katakana)
-- **Greek Alphabet** - Greek
+- **Hangul** - Korean (2-Set layout; compound vowels and consonants are typed as two keys)
+- **Cyrillic** - Russian (JCUKEN), Ukrainian
+- **Kana** - Japanese (JIS kana input; voiced kana are typed with the ゛/゜ key)
+- **Bopomofo** - Chinese (Zhuyin)
 - **Arabic Script** - Arabic (RTL)
 - **Hebrew Script** - Hebrew (RTL)
-- **Kedmanee** - Thai
-- **Devanagari** - Hindi
 
 ---
 
@@ -128,7 +145,7 @@ Each language uses authentic keyboard layouts:
 - **Framework**: React 19
 - **Build Tool**: Vite
 - **Language**: TypeScript
-- **Styling**: Tailwind CSS (inline styles for retro arcade feel)
+- **Styling**: Tailwind CSS (compiled at build time)
 - **Storage**: Browser localStorage (leaderboards, preferences)
 - **PWA**: Service Worker for offline support
 

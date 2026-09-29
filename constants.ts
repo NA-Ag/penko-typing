@@ -46,6 +46,15 @@ const JONGSUNG = [
   '', 'ㄱ', 'ㄲ', 'ㄳ', 'ㄴ', 'ㄵ', 'ㄶ', 'ㄷ', 'ㄹ', 'ㄺ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ', 'ㄿ', 'ㅀ', 'ㅁ', 'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'
 ];
 
+// Compound jamo have no key of their own on the 2-set layout; they are typed as two keys
+const COMPOUND_JAMO: Record<string, string> = {
+  'ㅘ': 'ㅗㅏ', 'ㅙ': 'ㅗㅐ', 'ㅚ': 'ㅗㅣ', 'ㅝ': 'ㅜㅓ', 'ㅞ': 'ㅜㅔ', 'ㅟ': 'ㅜㅣ', 'ㅢ': 'ㅡㅣ',
+  'ㄳ': 'ㄱㅅ', 'ㄵ': 'ㄴㅈ', 'ㄶ': 'ㄴㅎ', 'ㄺ': 'ㄹㄱ', 'ㄻ': 'ㄹㅁ', 'ㄼ': 'ㄹㅂ', 'ㄽ': 'ㄹㅅ',
+  'ㄾ': 'ㄹㅌ', 'ㄿ': 'ㄹㅍ', 'ㅀ': 'ㄹㅎ', 'ㅄ': 'ㅂㅅ'
+};
+
+const splitJamo = (jamo: string) => COMPOUND_JAMO[jamo] ?? jamo;
+
 export const decomposeHangul = (text: string): string => {
   let result = '';
   for (let i = 0; i < text.length; i++) {
@@ -55,15 +64,55 @@ export const decomposeHangul = (text: string): string => {
       const initial = Math.floor(offset / 588);
       const medial = Math.floor((offset % 588) / 28);
       const final = offset % 28;
-      
-      result += CHOSUNG[initial] + JUNGSUNG[medial];
-      if (final > 0) result += JONGSUNG[final];
+
+      result += CHOSUNG[initial] + splitJamo(JUNGSUNG[medial]);
+      if (final > 0) result += splitJamo(JONGSUNG[final]);
     } else {
-      result += text[i];
+      result += splitJamo(text[i]);
     }
   }
   return result;
 };
+
+// Kana with (han)dakuten are typed as the base kana followed by the ゛/゜ key
+const decomposeKana = (text: string): string =>
+  text.normalize('NFD').replace(/\u3099/g, '゛').replace(/\u309A/g, '゜');
+
+// ABNT2 accents are dead keys: the accent key is pressed first, then the letter
+const PORTUGUESE_DEAD_KEYS: Record<string, string> = {
+  'á': '´a', 'é': '´e', 'í': '´i', 'ó': '´o', 'ú': '´u',
+  'ã': '~a', 'õ': '~o',
+  'â': '^a', 'ê': '^e', 'ô': '^o',
+  'à': '`a'
+};
+
+/** Converts a display word into the exact sequence of characters produced by key presses. */
+export const toKeystrokes = (languageId: Language, text: string): string => {
+  switch (languageId) {
+    case Language.KOREAN:
+      return decomposeHangul(text);
+    case Language.JAPANESE_KANA:
+      return decomposeKana(text);
+    case Language.PORTUGUESE:
+      return [...text].map(c => PORTUGUESE_DEAD_KEYS[c] ?? c).join('');
+    default:
+      return text;
+  }
+};
+
+// --- KEYBOARD GEOMETRY ---
+
+export const NUMBER_ROW = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'Minus', 'Equal'];
+
+export const KEYBOARD_ROWS = [
+  NUMBER_ROW,
+  ['KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyT', 'KeyY', 'KeyU', 'KeyI', 'KeyO', 'KeyP', 'BracketLeft', 'BracketRight', 'Backslash'],
+  ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon', 'Quote'],
+  ['ShiftLeft', 'KeyZ', 'KeyX', 'KeyC', 'KeyV', 'KeyB', 'KeyN', 'KeyM', 'Comma', 'Period', 'Slash', 'ShiftRight']
+];
+
+/** Every key code that produces a character; anything else (Backspace, Tab, arrows...) is ignored by the game. */
+export const TYPING_CODES = new Set([...KEYBOARD_ROWS.flat(), 'Space'].filter(c => !c.startsWith('Shift')));
 
 // --- LAYOUT HELPERS ---
 
@@ -122,6 +171,11 @@ const createQwerty = (overrides: Partial<Record<string, {char?: string, shiftCha
     return ov ? { ...k, ...ov } : k;
   });
 };
+
+/** Physical key caps (US QWERTY), used as the small label on keys a layout does not map. */
+export const QWERTY_LABELS: Record<string, string> = Object.fromEntries(
+  createQwerty().map(k => [k.code, k.label])
+);
 
 // --- DATA ---
 
@@ -435,7 +489,7 @@ const japaneseMap: LanguageConfig = {
     "こんにちは", "ありがとう", "さようなら", "すみません", "はい", "いいえ", "わたし", "あなた", "これ", "それ",
     "ねこ", "いぬ", "とり", "さかな", "うま", "うし", "むし", "はな", "き", "やま",
     "かわ", "うみ", "そら", "ほし", "つき", "ひ", "みず", "つち", "かぜ", "あめ",
-    "あか", "あお", "きいろ", "みどり", "しろ", "くろ", "おおきい", "ちいさい", "たかい", "ひくい"
+    "あか", "あお", "くち", "みどり", "あし", "め", "おおきい", "ちいさい", "たかい", "ひくい"
   ],
   mappings: [
     { code: 'Digit1', label: '1', char: 'ぬ' },
@@ -690,11 +744,23 @@ const UI_STRINGS_BASE = {
     offlineCapable: "OFFLINE CAPABLE",
     difficultyBeginner: "BEGINNER",
     difficultyIntermediate: "INTERMEDIATE",
-    difficultyAdvanced: "ADVANCED"
+    difficultyAdvanced: "ADVANCED",
+    typeHint: "TYPE",
+    space: "SPACE",
+    you: "YOU",
+    liveRacers: "LIVE RACERS",
+    highScores: "HIGH SCORES",
+    noRecords: "NO RECORDS YET",
+    beFirst: "Be the first to set a high score!",
+    rank: "RANK",
+    name: "NAME",
+    multiplayer: "MULTIPLAYER DUEL"
 };
 
-export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
-  [InterfaceLanguage.ENGLISH]: { ...UI_STRINGS_BASE, start: "START" },
+export type UIStrings = typeof UI_STRINGS_BASE & { start: string };
+
+const UI_STRINGS_BY_LANG: Record<InterfaceLanguage, Partial<UIStrings>> = {
+  [InterfaceLanguage.ENGLISH]: { start: "START" },
   [InterfaceLanguage.SPANISH]: {
     start: "COMENZAR",
     leaderboard: "CLASIFICACIÓN",
@@ -715,7 +781,17 @@ export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
     offlineCapable: "SIN CONEXIÓN",
     difficultyBeginner: "PRINCIPIANTE",
     difficultyIntermediate: "INTERMEDIO",
-    difficultyAdvanced: "AVANZADO"
+    difficultyAdvanced: "AVANZADO",
+    typeHint: "ESCRIBE",
+    space: "ESPACIO",
+    you: "TÚ",
+    liveRacers: "CORREDORES",
+    highScores: "RÉCORDS",
+    noRecords: "SIN RÉCORDS",
+    beFirst: "¡Sé el primero en marcar un récord!",
+    rank: "PUESTO",
+    name: "NOMBRE",
+    multiplayer: "DUELO MULTIJUGADOR"
   },
   [InterfaceLanguage.FRENCH]: {
     start: "DÉMARRER",
@@ -737,7 +813,17 @@ export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
     offlineCapable: "HORS LIGNE",
     difficultyBeginner: "DÉBUTANT",
     difficultyIntermediate: "INTERMÉDIAIRE",
-    difficultyAdvanced: "AVANCÉ"
+    difficultyAdvanced: "AVANCÉ",
+    typeHint: "TAPEZ",
+    space: "ESPACE",
+    you: "VOUS",
+    liveRacers: "COUREURS",
+    highScores: "MEILLEURS SCORES",
+    noRecords: "AUCUN SCORE",
+    beFirst: "Soyez le premier à établir un record !",
+    rank: "RANG",
+    name: "NOM",
+    multiplayer: "DUEL MULTIJOUEUR"
   },
   [InterfaceLanguage.GERMAN]: {
     start: "STARTEN",
@@ -759,7 +845,17 @@ export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
     offlineCapable: "OFFLINE MÖGLICH",
     difficultyBeginner: "ANFÄNGER",
     difficultyIntermediate: "FORTGESCHRITTEN",
-    difficultyAdvanced: "EXPERTE"
+    difficultyAdvanced: "EXPERTE",
+    typeHint: "TIPPE",
+    space: "LEERTASTE",
+    you: "DU",
+    liveRacers: "SPIELER LIVE",
+    highScores: "BESTENLISTE",
+    noRecords: "NOCH KEINE EINTRÄGE",
+    beFirst: "Stell den ersten Rekord auf!",
+    rank: "RANG",
+    name: "NAME",
+    multiplayer: "MEHRSPIELER-DUELL"
   },
   [InterfaceLanguage.ITALIAN]: {
     start: "AVVIA",
@@ -781,7 +877,17 @@ export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
     offlineCapable: "OFFLINE CAPACE",
     difficultyBeginner: "PRINCIPIANTE",
     difficultyIntermediate: "INTERMEDIO",
-    difficultyAdvanced: "AVANZATO"
+    difficultyAdvanced: "AVANZATO",
+    typeHint: "DIGITA",
+    space: "SPAZIO",
+    you: "TU",
+    liveRacers: "GIOCATORI",
+    highScores: "PUNTEGGI MIGLIORI",
+    noRecords: "NESSUN RECORD",
+    beFirst: "Sii il primo a stabilire un record!",
+    rank: "POS",
+    name: "NOME",
+    multiplayer: "DUELLO MULTIGIOCATORE"
   },
   [InterfaceLanguage.PORTUGUESE]: {
     start: "INICIAR",
@@ -803,7 +909,17 @@ export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
     offlineCapable: "MODO OFFLINE",
     difficultyBeginner: "INICIANTE",
     difficultyIntermediate: "INTERMEDIÁRIO",
-    difficultyAdvanced: "AVANÇADO"
+    difficultyAdvanced: "AVANÇADO",
+    typeHint: "DIGITE",
+    space: "ESPAÇO",
+    you: "VOCÊ",
+    liveRacers: "JOGADORES",
+    highScores: "RECORDES",
+    noRecords: "SEM RECORDES",
+    beFirst: "Seja o primeiro a marcar um recorde!",
+    rank: "POS",
+    name: "NOME",
+    multiplayer: "DUELO MULTIJOGADOR"
   },
   [InterfaceLanguage.RUSSIAN]: {
     start: "СТАРТ",
@@ -825,7 +941,17 @@ export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
     offlineCapable: "РАБОТАЕТ ОФЛАЙН",
     difficultyBeginner: "НАЧИНАЮЩИЙ",
     difficultyIntermediate: "СРЕДНИЙ",
-    difficultyAdvanced: "ПРОДВИНУТЫЙ"
+    difficultyAdvanced: "ПРОДВИНУТЫЙ",
+    typeHint: "ВВОД",
+    space: "ПРОБЕЛ",
+    you: "ВЫ",
+    liveRacers: "ГОНЩИКИ",
+    highScores: "РЕКОРДЫ",
+    noRecords: "РЕКОРДОВ НЕТ",
+    beFirst: "Установите первый рекорд!",
+    rank: "МЕСТО",
+    name: "ИМЯ",
+    multiplayer: "СЕТЕВАЯ ДУЭЛЬ"
   },
   [InterfaceLanguage.KOREAN]: {
     start: "시작",
@@ -847,7 +973,17 @@ export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
     offlineCapable: "오프라인 가능",
     difficultyBeginner: "초급",
     difficultyIntermediate: "중급",
-    difficultyAdvanced: "고급"
+    difficultyAdvanced: "고급",
+    typeHint: "입력",
+    space: "스페이스",
+    you: "나",
+    liveRacers: "참가자",
+    highScores: "최고 기록",
+    noRecords: "기록 없음",
+    beFirst: "첫 번째 기록을 세워 보세요!",
+    rank: "순위",
+    name: "이름",
+    multiplayer: "멀티플레이 대결"
   },
   [InterfaceLanguage.JAPANESE]: {
     start: "スタート",
@@ -869,7 +1005,17 @@ export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
     offlineCapable: "オフライン対応",
     difficultyBeginner: "初級",
     difficultyIntermediate: "中級",
-    difficultyAdvanced: "上級"
+    difficultyAdvanced: "上級",
+    typeHint: "入力",
+    space: "スペース",
+    you: "あなた",
+    liveRacers: "レーサー",
+    highScores: "ハイスコア",
+    noRecords: "記録なし",
+    beFirst: "最初の記録を作ろう！",
+    rank: "順位",
+    name: "名前",
+    multiplayer: "対戦モード"
   },
   [InterfaceLanguage.CHINESE]: {
     start: "開始",
@@ -891,7 +1037,17 @@ export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
     offlineCapable: "離線可用",
     difficultyBeginner: "初級",
     difficultyIntermediate: "中級",
-    difficultyAdvanced: "高級"
+    difficultyAdvanced: "高級",
+    typeHint: "输入",
+    space: "空格",
+    you: "你",
+    liveRacers: "选手",
+    highScores: "最高分",
+    noRecords: "暂无记录",
+    beFirst: "来创造第一个纪录吧！",
+    rank: "排名",
+    name: "名字",
+    multiplayer: "多人对战"
   },
   [InterfaceLanguage.ARABIC]: {
     start: "بدء",
@@ -913,7 +1069,17 @@ export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
     offlineCapable: "يعمل دون اتصال",
     difficultyBeginner: "مبتدئ",
     difficultyIntermediate: "متوسط",
-    difficultyAdvanced: "متقدم"
+    difficultyAdvanced: "متقدم",
+    typeHint: "اكتب",
+    space: "مسافة",
+    you: "أنت",
+    liveRacers: "المتسابقون",
+    highScores: "أعلى النتائج",
+    noRecords: "لا توجد سجلات",
+    beFirst: "كن أول من يسجل نتيجة!",
+    rank: "المرتبة",
+    name: "الاسم",
+    multiplayer: "مبارزة جماعية"
   },
   [InterfaceLanguage.HEBREW]: {
     start: "התחל",
@@ -935,9 +1101,24 @@ export const UI_STRINGS: Record<InterfaceLanguage, Record<string, string>> = {
     offlineCapable: "עובד אופליין",
     difficultyBeginner: "מתחיל",
     difficultyIntermediate: "בינוני",
-    difficultyAdvanced: "מתקדם"
+    difficultyAdvanced: "מתקדם",
+    typeHint: "הקלד",
+    space: "רווח",
+    you: "אתה",
+    liveRacers: "מתחרים",
+    highScores: "שיאים",
+    noRecords: "אין שיאים עדיין",
+    beFirst: "היה הראשון לקבוע שיא!",
+    rank: "דירוג",
+    name: "שם",
+    multiplayer: "דו-קרב מרובה משתתפים"
   }
 };
+
+// Every language falls back to English for any string it does not translate
+export const UI_STRINGS = Object.fromEntries(
+  Object.entries(UI_STRINGS_BY_LANG).map(([lang, strings]) => [lang, { ...UI_STRINGS_BASE, start: "START", ...strings }])
+) as Record<InterfaceLanguage, UIStrings>;
 
 const MANUAL_BASE: ManualContent = {
     welcomeTitle: "Welcome to Penko Typing",

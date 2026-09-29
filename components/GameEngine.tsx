@@ -1,7 +1,7 @@
 
-import React, { useEffect, useState, useRef } from 'react';
-import { LanguageConfig, WordObject, Language, InterfaceLanguage } from '../types';
-import { decomposeHangul, UI_STRINGS } from '../constants';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { LanguageConfig, WordObject, InterfaceLanguage, KeyMapping, LessonMode } from '../types';
+import { toKeystrokes, UI_STRINGS, NUMBER_ROW, TYPING_CODES } from '../constants';
 import VirtualKeyboard from './VirtualKeyboard';
 import { PenkoMascot } from './PenkoMascot';
 import { audioService } from '../services/audioService';
@@ -11,378 +11,284 @@ interface GameEngineProps {
   language: LanguageConfig;
   showHands: boolean;
   uiLanguage: InterfaceLanguage;
-  lessonMode: 'all' | 'home' | 'no-shift';
+  lessonMode: LessonMode;
+  seed: number; // Same seed => same words, so multiplayer peers race identical sessions
   onGameOver: (score: number, wpm: number) => void;
   onExit: () => void;
 }
 
-const GameEngine: React.FC<GameEngineProps> = ({ language, showHands, uiLanguage, lessonMode, onGameOver, onExit }) => {
-  const [words, setWords] = useState<WordObject[]>([]);
+type MascotPose = 'idle' | 'talk' | 'hurt';
+
+const WORDS_PER_SESSION = 30;
+const HOME_ROW_CODES = ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon', 'Quote'];
+
+// Home-row rhythm drills, written as QWERTY positions and translated to each layout's characters
+const QWERTY_HOME_CODES: Record<string, string> = {
+  a: 'KeyA', s: 'KeyS', d: 'KeyD', f: 'KeyF', g: 'KeyG', h: 'KeyH', j: 'KeyJ', k: 'KeyK', l: 'KeyL', ';': 'Semicolon'
+};
+const HOME_ROW_PATTERNS = [
+  'fjdksla;', 'ffjjddkk', 'dksla;fj', 'asdf', 'jkl;', 'fdsa', ';lkj', 'salad', 'glass', 'flask',
+  'ash', 'ask', 'glad', 'fall', 'add', 'sad', 'has', 'lad', 'dash'
+];
+
+// Small deterministic PRNG (mulberry32)
+const createRng = (seed: number) => () => {
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = seed;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+/** Finds the key producing `char`, preferring the unshifted layer. */
+const findKey = (mappings: KeyMapping[], char: string | undefined): { code: string; shift: boolean } | null => {
+  if (char === undefined) return null;
+  if (char === ' ') return { code: 'Space', shift: false };
+  const base = mappings.find(m => m.char === char);
+  if (base) return { code: base.code, shift: false };
+  const shifted = mappings.find(m => m.shiftChar === char);
+  return shifted ? { code: shifted.code, shift: true } : null;
+};
+
+/** Every key that produces `char` - some layouts put the same character on two keys. */
+const findAllKeys = (mappings: KeyMapping[], char: string): { code: string; shift: boolean }[] => [
+  ...(char === ' ' ? [{ code: 'Space', shift: false }] : []),
+  ...mappings.filter(m => m.char === char).map(m => ({ code: m.code, shift: false })),
+  ...mappings.filter(m => m.shiftChar === char).map(m => ({ code: m.code, shift: true }))
+];
+
+const buildSessionWords = (language: LanguageConfig, lessonMode: LessonMode, seed: number): WordObject[] => {
+  const random = createRng(seed);
+  const pick = <T,>(list: T[]) => list[Math.floor(random() * list.length)];
+
+  const isCharAllowed = (char: string) => {
+    const key = findKey(language.mappings, char);
+    if (!key) return false;
+    if (lessonMode === 'home' && !HOME_ROW_CODES.includes(key.code)) return false;
+    if (lessonMode === 'no-shift' && key.shift) return false;
+    return true;
+  };
+
+  const vocabulary = language.sampleWords.filter(word =>
+    [...toKeystrokes(language.id, word)].every(isCharAllowed)
+  );
+
+  // Fallback drills built from whichever keys the lesson allows
+  const availableChars = language.mappings
+    .flatMap(m => [m.char, m.shiftChar])
+    .filter((c): c is string => !!c && c.length === 1 && isCharAllowed(c));
+
+  const homeRowChar = (qwertyChar: string) =>
+    language.mappings.find(m => m.code === QWERTY_HOME_CODES[qwertyChar])?.char ?? '';
+
+  const generateDrillWord = (index: number) => {
+    if (lessonMode === 'home') {
+      const drill = [...HOME_ROW_PATTERNS[index % HOME_ROW_PATTERNS.length]].map(homeRowChar).join('');
+      if (drill) return drill;
+    }
+    if (availableChars.length === 0) return 'penko';
+    const len = Math.floor(random() * 3) + 3; // 3-5 chars
+    return Array.from({ length: len }, () => pick(availableChars)).join('');
+  };
+
+  return Array.from({ length: WORDS_PER_SESSION }, (_, i) => {
+    // Mix vocabulary words and key drills if vocab exists
+    const display = vocabulary.length > 0 && random() > 0.4 ? pick(vocabulary) : generateDrillWord(i);
+    return {
+      id: `w-${i}`,
+      text: toKeystrokes(language.id, display),
+      display,
+      typed: '',
+      isCompleted: false
+    };
+  });
+};
+
+const calcWpm = (typedChars: number, startTime: number | null, now = Date.now()) => {
+  if (!startTime) return 0;
+  const minutes = (now - startTime) / 60000;
+  return minutes > 0 ? Math.round((typedChars / 5) / minutes) : 0;
+};
+
+const wordSizeClass = (length: number) =>
+  length <= 6 ? 'text-3xl sm:text-4xl lg:text-7xl 2xl:text-8xl' :
+  length <= 10 ? 'text-2xl sm:text-3xl lg:text-6xl 2xl:text-7xl' :
+  'text-xl sm:text-2xl lg:text-5xl 2xl:text-6xl';
+
+const GameEngine: React.FC<GameEngineProps> = ({ language, showHands, uiLanguage, lessonMode, seed, onGameOver, onExit }) => {
+  const ui = UI_STRINGS[uiLanguage];
+
+  const [words, setWords] = useState<WordObject[]>(() => buildSessionWords(language, lessonMode, seed));
   const [score, setScore] = useState(0);
   const [typedChars, setTypedChars] = useState(0);
   const [startTime, setStartTime] = useState<number | null>(null);
-  
-  // Game state
-  const [activeCode, setActiveCode] = useState<string | null>(null);
-  const [needsShift, setNeedsShift] = useState(false);
+  const [, setClock] = useState(0); // re-render once a second so live WPM keeps moving
+
   const [lastPressed, setLastPressed] = useState<string | null>(null);
-  const [mascotPose, setMascotPose] = useState<'idle' | 'talk' | 'hurt' | 'jump' | 'walk' | 'walk_right' | 'jump_right'>('idle');
+  const [mascotPose, setMascotPose] = useState<MascotPose>('idle');
+  const [flash, setFlash] = useState<{ kind: 'success' | 'error'; nonce: number } | null>(null);
   const [multiplayers, setMultiplayers] = useState<MultiplayerPlayer[]>([]);
-  
-  // Track multiplayer presence updates
-  useEffect(() => {
-    const session = multiplayerService.getSession();
-    if (session) {
-      const listener = () => {
-        const states = Array.from(session.awareness.getStates().entries());
-        const list = states
-          .map(([clientId, state]: [number, any]) => {
-            if (state && state.user) {
-              return {
-                id: clientId,
-                name: state.user.name,
-                progress: state.user.progress || 0,
-                wpm: state.user.wpm || 0,
-                score: state.user.score || 0,
-                isFinished: state.user.isFinished || false,
-                color: state.user.color || '#06b6d4'
-              };
-            }
-            return null;
-          })
-          .filter((p): p is MultiplayerPlayer => p !== null);
-        setMultiplayers(list);
-      };
-      session.awareness.on('change', listener);
-      listener();
-      return () => session.awareness.off('change', listener);
-    }
-  }, []);
 
-  // Sync local typing updates to remote peers
-  const activeWordIndex = words.findIndex(w => !w.isCompleted);
-  const safeActiveIndex = activeWordIndex === -1 ? words.length : activeWordIndex;
-
-  useEffect(() => {
-    if (multiplayerService.getSession()) {
-      const progressPercent = words.length > 0 ? Math.min(100, Math.round((safeActiveIndex / words.length) * 100)) : 0;
-      const elapsed = startTime ? (Date.now() - startTime) / 60000 : 0;
-      const currentWpm = elapsed > 0 ? Math.round((typedChars / 5) / elapsed) : 0;
-      multiplayerService.updateLocalProgress(
-        progressPercent,
-        currentWpm,
-        score,
-        safeActiveIndex === words.length
-      );
-    }
-  }, [safeActiveIndex, typedChars, score, startTime, words.length]);
-
-  // Ref for focus and input capture
   const inputRef = useRef<HTMLInputElement>(null);
+  // Refs mirror state so rapid key presses always see the latest values
+  const wordsRef = useRef(words);
+  const scoreRef = useRef(0);
+  const typedCharsRef = useRef(0);
+  const startTimeRef = useRef<number | null>(null);
+  const finishedRef = useRef(false);
+  const timersRef = useRef<{ press?: number; flash?: number; gameOver?: number }>({});
+  const onGameOverRef = useRef(onGameOver);
+  onGameOverRef.current = onGameOver;
 
-  const ui = UI_STRINGS[uiLanguage];
-
-  // Initialize words
+  // Regenerate when the language, lesson or match seed changes
   useEffect(() => {
-    // Determine allowed keys
-    const allowedCodes = lessonMode === 'home' 
-      ? ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon', 'Quote']
-      : null;
-
-    // Filter characters
-    const isCharAllowed = (char: string) => {
-      if (char === ' ') return true;
-      
-      const mapping = language.mappings.find(m => m.char === char || m.shiftChar === char);
-      if (!mapping) return true; // Accept default characters if not mapped
-
-      // Home row filter
-      if (allowedCodes && !allowedCodes.includes(mapping.code)) {
-        return false;
-      }
-
-      // No shift filter
-      if (lessonMode === 'no-shift' && mapping.shiftChar === char) {
-        return false;
-      }
-
-      return true;
-    };
-
-    // Filter sample words list
-    let filteredList = language.sampleWords.filter(word => {
-      const decomp = language.id === Language.KOREAN ? decomposeHangul(word) : word;
-      return [...decomp].every(isCharAllowed);
-    });
-
-    // Fallback: If no vocabulary matches the filter, generate dynamic typing drills!
-    const availableChars = language.mappings
-      .filter(m => {
-        const primaryAllowed = m.char ? isCharAllowed(m.char) : false;
-        const shiftAllowed = m.shiftChar ? isCharAllowed(m.shiftChar) : false;
-        return primaryAllowed || shiftAllowed;
-      })
-      .map(m => {
-        if (m.char && isCharAllowed(m.char)) return m.char;
-        return m.shiftChar || '';
-      })
-      .filter(c => c !== '');
-
-    const generateDrillWord = (index: number) => {
-      if (availableChars.length === 0) return 'penko';
-      
-      // Rhythm drills for home-row practice
-      if (lessonMode === 'home') {
-        const patterns = [
-          ['f', 'j', 'd', 'k', 's', 'l', 'a', ';'],
-          ['f', 'f', 'j', 'j', 'd', 'd', 'k', 'k'],
-          ['d', 'k', 's', 'l', 'a', ';', 'f', 'j'],
-          ['a', 's', 'd', 'f'],
-          ['j', 'k', 'l', ';'],
-          ['f', 'd', 's', 'a'],
-          [';', 'l', 'k', 'j'],
-          ['s', 'a', 'l', 'a', 'd'],
-          ['g', 'l', 'a', 's', 's'],
-          ['f', 'l', 'a', 's', 'k'],
-          ['a', 's', 'h'],
-          ['a', 's', 'k'],
-          ['g', 'l', 'a', 'd'],
-          ['f', 'a', 'l', 'l'],
-          ['a', 'd', 'd'],
-          ['s', 'a', 'd'],
-          ['h', 'a', 's'],
-          ['l', 'a', 'd'],
-          ['d', 'a', 's', 'h']
-        ];
-        
-        const pattern = patterns[index % patterns.length];
-        return pattern.map(qwertyChar => {
-          const mapping = language.mappings.find(m => m.label.toLowerCase() === qwertyChar || m.char === qwertyChar);
-          return mapping ? mapping.char : qwertyChar;
-        }).join('');
-      }
-
-      const len = Math.floor(Math.random() * 3) + 3; // 3-5 chars
-      return Array(len).fill(null).map(() => availableChars[Math.floor(Math.random() * availableChars.length)]).join('');
-    };
-
-    const sessionWords = Array(30).fill(null).map((_, i) => {
-      let originalText = '';
-      if (filteredList.length > 0 && Math.random() > 0.4) {
-        // Mix vocabulary words and key drills if vocab exists
-        originalText = filteredList[Math.floor(Math.random() * filteredList.length)];
-      } else {
-        originalText = generateDrillWord(i);
-      }
-
-      // For Korean, decompose into Jamo
-      const textToType = language.id === Language.KOREAN ? decomposeHangul(originalText) : originalText;
-
-      return {
-        id: `w-${i}`,
-        text: textToType,
-        display: originalText,
-        typed: '',
-        isCompleted: false,
-        isError: false,
-        isSuccess: false
-      };
-    });
-
-    setWords(sessionWords);
-    inputRef.current?.focus();
-    // Reset state on language/lesson changes
+    const fresh = buildSessionWords(language, lessonMode, seed);
+    wordsRef.current = fresh;
+    scoreRef.current = 0;
+    typedCharsRef.current = 0;
+    startTimeRef.current = null;
+    finishedRef.current = false;
+    setWords(fresh);
     setScore(0);
     setTypedChars(0);
     setStartTime(null);
-  }, [language, lessonMode]);
+    inputRef.current?.focus();
+  }, [language, lessonMode, seed]);
 
-  // Check for Game Over condition
+  // Clear pending timers on unmount (e.g. quitting right after the last word)
+  useEffect(() => () => {
+    const timers = timersRef.current;
+    window.clearTimeout(timers.press);
+    window.clearTimeout(timers.flash);
+    window.clearTimeout(timers.gameOver);
+  }, []);
+
   useEffect(() => {
-    if (words.length > 0 && words.every(w => w.isCompleted)) {
-       const durationMin = (Date.now() - (startTime || Date.now())) / 60000;
-       const wpm = Math.round((typedChars / 5) / (durationMin || 1));
-       // Small delay to let the user see the last success
-       setTimeout(() => {
-         onGameOver(score, wpm);
-       }, 500);
-    }
-  }, [words, startTime, typedChars, score, onGameOver]);
+    if (!startTime) return;
+    const interval = window.setInterval(() => setClock(c => c + 1), 1000);
+    return () => window.clearInterval(interval);
+  }, [startTime]);
 
-  // Determine current active character and visual hints
+  // Track multiplayer presence updates
+  useEffect(() => multiplayerService.subscribe(setMultiplayers), []);
+
+  const activeWordIndex = words.findIndex(w => !w.isCompleted);
+  const safeActiveIndex = activeWordIndex === -1 ? words.length : activeWordIndex;
+  const activeWord = words[activeWordIndex] as WordObject | undefined;
+  const nextChar = activeWord?.text[activeWord.typed.length];
+  const nextKey = findKey(language.mappings, nextChar);
+
+  const showNumberRow = useMemo(
+    () => words.some(w => [...w.text].some(c => NUMBER_ROW.includes(findKey(language.mappings, c)?.code ?? ''))),
+    [words, language]
+  );
+
+  // Sync local typing updates to remote peers
   useEffect(() => {
-    const currentWord = words.find(w => !w.isCompleted);
-    if (currentWord) {
-      const nextChar = currentWord.text[currentWord.typed.length];
-      
-      // Find the key code for this char
-      // 1. Exact match (lowercase/base)
-      let mapping = language.mappings.find(m => m.char === nextChar);
-      let shiftRequired = false;
+    if (!multiplayerService.getSession()) return;
+    const total = words.reduce((sum, w) => sum + w.text.length, 0);
+    const done = words.reduce((sum, w) => sum + w.typed.length, 0);
+    multiplayerService.updateLocalProgress(
+      total > 0 ? Math.round((done / total) * 100) : 0,
+      calcWpm(typedChars, startTime),
+      score,
+      activeWordIndex === -1 && words.length > 0
+    );
+  }, [words, typedChars, score, startTime, activeWordIndex]);
 
-      // 2. Shift match (uppercase/symbol)
-      if (!mapping) {
-        mapping = language.mappings.find(m => m.shiftChar === nextChar);
-        if (mapping) shiftRequired = true;
-      }
-      
-      // 3. Space
-      if (!mapping && nextChar === ' ') {
-         setActiveCode('Space');
-         setNeedsShift(false);
-      } else {
-         setActiveCode(mapping ? mapping.code : null);
-         setNeedsShift(shiftRequired);
-      }
+  const showPressed = (code: string) => {
+    setLastPressed(code);
+    window.clearTimeout(timersRef.current.press);
+    timersRef.current.press = window.setTimeout(() => setLastPressed(null), 150);
+  };
 
-    } else {
-      setActiveCode(null);
-      setNeedsShift(false);
-    }
-  }, [words, language]);
-
-  // Timer for WPM
-  useEffect(() => {
-    if (!startTime && typedChars > 0) {
-      setStartTime(Date.now());
-    }
-  }, [typedChars, startTime]);
+  const showFlash = (kind: 'success' | 'error') => {
+    setFlash({ kind, nonce: Date.now() });
+    setMascotPose(kind === 'success' ? 'talk' : 'hurt');
+    window.clearTimeout(timersRef.current.flash);
+    timersRef.current.flash = window.setTimeout(() => {
+      setFlash(null);
+      setMascotPose('idle');
+    }, kind === 'success' ? 300 : 500);
+  };
 
   // Unified input processing logic
-  const processInput = (code: string, key: string | null, isShift: boolean, isVirtualTap: boolean = false) => {
-    
-    // Play normal switch click sound
+  const processInput = (code: string, key: string | null, isShift: boolean, isVirtualTap: boolean) => {
+    if (finishedRef.current) return;
+
+    const current = wordsRef.current;
+    const activeIndex = current.findIndex(w => !w.isCompleted);
+    if (activeIndex === -1) return;
+
     audioService.playKey();
+    showPressed(code);
 
-    // Visual feedback
-    setLastPressed(code);
-    setTimeout(() => setLastPressed(null), 150);
+    const word = current[activeIndex];
+    const needed = word.text[word.typed.length];
 
-    setWords(prev => {
-      const newWords = [...prev];
-      const activeIndex = newWords.findIndex(w => !w.isCompleted);
-      
-      if (activeIndex === -1) {
-        return prev;
-      }
+    // 1. Physical keyboard already set to the target layout: the produced character matches
+    // 2. Otherwise match by key position; virtual taps ignore shift for a better touch experience
+    const isCorrect =
+      (!isVirtualTap && key === needed) ||
+      findAllKeys(language.mappings, needed).some(k => k.code === code && (isVirtualTap || k.shift === isShift));
 
-      const activeWord = newWords[activeIndex];
-      const nextCharNeeded = activeWord.text[activeWord.typed.length];
-      
-      let isCorrect = false;
+    if (!isCorrect) {
+      audioService.playError();
+      scoreRef.current = Math.max(0, scoreRef.current - 5);
+      setScore(scoreRef.current);
+      showFlash('error');
+      return;
+    }
 
-      // Logic Split:
-      // 1. Physical Keyboard: We check 'key' (the character produced) first for direct match
-      // 2. If no direct match, fall back to positional checks for learning/virtual taps
+    const typed = word.typed + needed;
+    const isWordComplete = typed === word.text;
+    const next = [...current];
+    next[activeIndex] = { ...word, typed, isCompleted: isWordComplete };
+    wordsRef.current = next;
+    setWords(next);
 
-      // Direct character match (Physical Keyboard with correct layout)
-      if (!isVirtualTap && key === nextCharNeeded) {
-        isCorrect = true;
-      }
-      // Positional/Simulation Logic (for virtual taps or learning mode)
-      else {
-        // Determine what the target CODE should be
-        let targetMapping = language.mappings.find(m => m.char === nextCharNeeded);
-        let requiresShift = false;
+    if (!startTimeRef.current) {
+      startTimeRef.current = Date.now();
+      setStartTime(startTimeRef.current);
+    }
+    typedCharsRef.current += 1;
+    setTypedChars(typedCharsRef.current);
+    scoreRef.current += 10 + (isWordComplete ? 50 : 0);
+    setScore(scoreRef.current);
 
-        if (!targetMapping) {
-            targetMapping = language.mappings.find(m => m.shiftChar === nextCharNeeded);
-            requiresShift = true;
-        }
+    if (isWordComplete) audioService.playSuccess();
+    showFlash('success');
 
-        // Special case for Space
-        if (nextCharNeeded === ' ' && code === 'Space') {
-           isCorrect = true;
-        }
-        // Check Mapping
-        else if (targetMapping && code === targetMapping.code) {
-           // If it's a virtual tap, we accept the correct KEY POSITION regardless of shift state
-           // This provides a better mobile experience (tactile memory)
-           if (isVirtualTap) {
-             isCorrect = true;
-           } else {
-             // Physical keyboard must respect shift
-             if (requiresShift && isShift) isCorrect = true;
-             else if (!requiresShift && !isShift) isCorrect = true;
-           }
-        }
-      }
-      
-      if (isCorrect) {
-        // Correct Hit - advance to next letter
-        const newTyped = activeWord.typed + nextCharNeeded;
-        const isWordComplete = newTyped === activeWord.text;
-
-        if (isWordComplete) {
-          audioService.playSuccess();
-        }
-
-        // Create new object instead of mutating
-        newWords[activeIndex] = {
-          ...activeWord,
-          typed: newTyped,
-          isCompleted: isWordComplete,
-          isError: false,
-          isSuccess: true
-        };
-
-        setTypedChars(c => c + 1);
-        setScore(s => s + 10 + (isWordComplete ? 50 : 0));
-        setMascotPose('talk');
-
-        // Clear green flash and reset pose after 300ms
-        setTimeout(() => {
-          setMascotPose(prev => prev === 'talk' ? 'idle' : prev);
-          setWords(prev => {
-            const updated = [...prev];
-            const idx = updated.findIndex(w => w.id === activeWord.id);
-            if (idx !== -1 && updated[idx]) {
-              updated[idx] = { ...updated[idx], isSuccess: false };
-            }
-            return updated;
-          });
-        }, 300);
-
-      } else {
-        // Play error buzzer
-        audioService.playError();
-
-        // Mistake - don't advance
-        // Create new object instead of mutating
-        newWords[activeIndex] = {
-          ...activeWord,
-          isError: true,
-          isSuccess: false
-        };
-
-        setScore(s => Math.max(0, s - 5));
-        setMascotPose('hurt');
-
-        // Clear red shake and reset pose after 600ms
-        setTimeout(() => {
-          setMascotPose(prev => prev === 'hurt' ? 'idle' : prev);
-          setWords(prev => {
-            const updated = [...prev];
-            const idx = updated.findIndex(w => w.id === activeWord.id);
-            if (idx !== -1 && updated[idx]) {
-              updated[idx] = { ...updated[idx], isError: false };
-            }
-            return updated;
-          });
-        }, 500);
-      }
-
-      return newWords;
-    });
+    if (isWordComplete && activeIndex === next.length - 1) {
+      finishedRef.current = true;
+      const finalScore = scoreRef.current;
+      const finalWpm = calcWpm(typedCharsRef.current, startTimeRef.current);
+      // Small delay to let the user see the last success
+      timersRef.current.gameOver = window.setTimeout(() => onGameOverRef.current(finalScore, finalWpm), 500);
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    // Ignore modifiers only
-    if (['ShiftLeft', 'ShiftRight', 'ControlLeft', 'AltLeft'].includes(e.code)) {
-       setLastPressed(e.code);
-       setTimeout(() => setLastPressed(null), 200);
-       return;
+    if (e.key === 'Escape') {
+      onExit();
+      return;
     }
+    // Leave browser/OS shortcuts alone (AltGr reports as Ctrl+Alt on Windows, so allow it)
+    if (e.metaKey || ((e.ctrlKey || e.altKey) && !e.getModifierState('AltGraph'))) return;
+
+    if (e.code.startsWith('Shift')) {
+      showPressed(e.code);
+      return;
+    }
+    // Backspace, Tab, Enter, arrows, function keys... are not part of the drill.
+    // Tab/Enter must not move focus to (and then press) the QUIT button.
+    if (!TYPING_CODES.has(e.code)) {
+      if (e.key === 'Tab' || e.key === 'Enter' || e.key === 'Backspace') e.preventDefault();
+      return;
+    }
+
+    e.preventDefault();
+    if (e.repeat) return;
     processInput(e.code, e.key, e.shiftKey, false);
   };
 
@@ -391,126 +297,126 @@ const GameEngine: React.FC<GameEngineProps> = ({ language, showHands, uiLanguage
     processInput(code, null, false, true);
   };
 
-  const handleContainerClick = (e: React.MouseEvent) => {
-    // Only focus input if we didn't click on a virtual key (which stops propagation)
-    // This allows virtual keyboard use on mobile without popping up OS keyboard
-    inputRef.current?.focus();
-  };
-  
-  const cardWidth = 280; 
-  const cardMargin = 40; 
-  const totalCardWidth = cardWidth + cardMargin;
-  const centerOffset = `calc(50vw - ${cardWidth/2}px - ${safeActiveIndex * totalCardWidth}px)`;
+  const localId = multiplayerService.getLocalId();
+  const hint = nextChar === ' ' ? ui.space : nextChar;
 
   return (
-    <div className="flex flex-col h-full w-full bg-[#05070d] overflow-hidden relative" onClick={handleContainerClick}>
-      
-      <input 
+    <div className="flex flex-col h-full w-full bg-[#05070d] overflow-hidden relative" onClick={() => inputRef.current?.focus()}>
+
+      <input
         ref={inputRef}
         className="opacity-0 absolute top-0 left-0 h-0 w-0"
         onKeyDown={handleKeyDown}
         autoFocus
+        readOnly
         autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
         inputMode="none"
-        onBlur={(e) => setTimeout(() => e.target.focus(), 10)}
+        aria-label={language.name}
+        onBlur={(e) => {
+          const input = e.target;
+          window.setTimeout(() => input.isConnected && input.focus(), 10);
+        }}
       />
 
       {/* Screen Vignette Red Error Flash */}
       <div className={`absolute inset-0 pointer-events-none z-50 transition-all duration-150 ${
-        words.some(w => w.isError) 
-          ? 'shadow-[inset_0_0_60px_rgba(239,68,68,0.4)] border border-red-500/30' 
+        flash?.kind === 'error'
+          ? 'shadow-[inset_0_0_60px_rgba(239,68,68,0.4)] border border-red-500/30'
           : 'shadow-none'
       }`} />
 
-      {/* Main Game Area */}
-      <div className="flex-1 relative flex flex-col justify-center overflow-hidden bg-[url('https://www.transparenttextures.com/patterns/dark-matter.png')]">
-        
+      {/* 🎛️ Unified Arcade Bezel (Center Dashboard) */}
+      <header className="flex-none relative z-40 px-2 sm:px-4 pt-[max(0.5rem,env(safe-area-inset-top))] sm:pt-6 short:pt-1">
+        <div className="glass-panel mx-auto w-full max-w-2xl lg:max-w-4xl 2xl:max-w-6xl p-2 sm:p-4 lg:px-6 short:py-1 rounded-2xl flex items-center justify-between gap-2 sm:gap-4 shadow-[0_0_30px_rgba(34,211,238,0.15)] border border-cyan-500/20">
+          {/* Mascot Sidecar */}
+          <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
+            <div className="flex-none bg-slate-950/60 p-1 sm:p-1.5 rounded-xl border border-cyan-500/20 drop-shadow-[0_4px_8px_rgba(34,211,238,0.25)]">
+              <PenkoMascot pose={mascotPose} size={56} className="w-10 h-10 sm:w-14 sm:h-14 lg:w-20 lg:h-20 short:w-8 short:h-8" />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="hidden sm:block short:hidden text-[9px] lg:text-xs font-retro text-cyan-400 animate-pulse uppercase tracking-wider">PENKO RACER</span>
+              <span className="text-white font-vt323 text-base sm:text-lg lg:text-3xl font-bold truncate">{language.name}</span>
+            </div>
+          </div>
+
+          {/* Stats Dashboard */}
+          <div className="flex flex-none items-center gap-3 sm:gap-8 lg:gap-12">
+            <div className="text-center">
+              <div className="text-[8px] sm:text-[9px] lg:text-xs font-retro text-slate-500 uppercase">{ui.score}</div>
+              <div className="text-xl sm:text-2xl lg:text-5xl font-vt323 font-bold text-amber-400 drop-shadow-[0_0_5px_rgba(251,191,36,0.5)] tabular-nums">{score}</div>
+            </div>
+            <div className="text-center">
+              <div className="text-[8px] sm:text-[9px] lg:text-xs font-retro text-slate-500 uppercase">{ui.wpm}</div>
+              <div className="text-xl sm:text-2xl lg:text-5xl font-vt323 font-bold text-cyan-400 drop-shadow-[0_0_5px_rgba(34,211,238,0.5)] tabular-nums">
+                {calcWpm(typedChars, startTime)}
+              </div>
+            </div>
+          </div>
+
+          {/* Beveled Exit Button */}
+          <button
+            onClick={onExit}
+            className="flex-none px-2.5 sm:px-4 lg:px-6 py-1.5 lg:py-2.5 bg-red-950/40 border border-red-500/30 hover:bg-red-900 hover:text-white text-red-300 font-retro text-[8px] sm:text-[9px] lg:text-xs rounded-lg transition-all transform active:scale-95"
+          >
+            {ui.quit}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Game Area: the word track is centred in whatever height is left over */}
+      <main className="flex-1 min-h-0 relative flex items-center overflow-hidden [--card-w:clamp(11rem,62vw,17.5rem)] lg:[--card-w:clamp(17.5rem,30vw,32rem)] [--gap:1.5rem] sm:[--gap:2.5rem] lg:[--gap:3.5rem]">
+
         {/* Retro Grid Background */}
-        <div className="absolute inset-0 opacity-10 pointer-events-none" 
-             style={{ 
-               backgroundImage: 'linear-gradient(to right, #22d3ee 1px, transparent 1px), linear-gradient(to bottom, #22d3ee 1px, transparent 1px)', 
+        <div className="absolute inset-0 opacity-10 pointer-events-none"
+             style={{
+               backgroundImage: 'linear-gradient(to right, #22d3ee 1px, transparent 1px), linear-gradient(to bottom, #22d3ee 1px, transparent 1px)',
                backgroundSize: '60px 60px',
                transform: 'perspective(400px) rotateX(15deg) scale(1.1)'
              }}>
         </div>
 
-        {/* Floor Line */}
-        <div className="absolute top-[68%] left-0 right-0 h-0.5 bg-cyan-500/20 shadow-[0_0_15px_rgba(34,211,238,0.3)] z-0"></div>
-
-        {/* 🎛️ Unified Arcade Bezel (Center Dashboard) */}
-        <div className="absolute top-8 left-1/2 -translate-x-1/2 w-full max-w-2xl px-4 z-40">
-          <div className="glass-panel p-4 rounded-2xl flex items-center justify-between shadow-[0_0_30px_rgba(34,211,238,0.15)] border border-cyan-500/20">
-            {/* Mascot Sidecar */}
-            <div className="flex items-center gap-3.5">
-              <div className="bg-slate-950/60 p-1.5 rounded-xl border border-cyan-500/20 drop-shadow-[0_4px_8px_rgba(34,211,238,0.25)]">
-                <PenkoMascot pose={mascotPose} size={56} />
-              </div>
-              <div className="flex flex-col">
-                <span className="text-[9px] font-retro text-cyan-400 animate-pulse uppercase tracking-wider">PENKO RACER</span>
-                <span className="text-white font-vt323 text-lg font-bold">{language.name}</span>
-              </div>
-            </div>
-
-            {/* Stats Dashboard */}
-            <div className="flex items-center gap-6 md:gap-8">
-              <div className="text-center">
-                <div className="text-[9px] font-retro text-slate-500 uppercase">{ui.score}</div>
-                <div className="text-2xl font-vt323 font-bold text-amber-400 drop-shadow-[0_0_5px_rgba(251,191,36,0.5)]">{score}</div>
-              </div>
-              <div className="text-center">
-                <div className="text-[9px] font-retro text-slate-500 uppercase">{ui.wpm}</div>
-                <div className="text-2xl font-vt323 font-bold text-cyan-400 drop-shadow-[0_0_5px_rgba(34,211,238,0.5)]">
-                  {startTime ? Math.round((typedChars / 5) / ((Date.now() - startTime) / 60000)) : 0}
-                </div>
-              </div>
-            </div>
-
-            {/* Beveled Exit Button */}
-            <button 
-              onClick={onExit}
-              className="px-4 py-1.5 bg-red-950/40 border border-red-500/30 hover:bg-red-900 hover:text-white text-red-300 font-retro text-[9px] rounded-lg transition-all transform active:scale-95"
-            >
-              {ui.quit}
-            </button>
-          </div>
-        </div>
-
         {/* Word Track */}
-        <div className="absolute top-[68%] -translate-y-[90%] left-0 flex items-end transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)] will-change-transform h-48"
-             style={{ transform: `translateX(${centerOffset})` }}>
-           
+        <div className="ml-[50%] flex items-end transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)] will-change-transform"
+             style={{ transform: `translateX(calc(-1 * (var(--gap) / 2 + var(--card-w) / 2 + ${safeActiveIndex} * (var(--card-w) + var(--gap)))))` }}>
+
            {words.map((word, idx) => {
              const isActive = idx === activeWordIndex;
-             const isDone = idx < activeWordIndex;
+             const isDone = word.isCompleted;
+             const cardFlash = isActive ? flash?.kind : undefined;
 
              return (
-               <div key={word.id} 
+               <div key={word.id}
                     className={`
-                      relative flex-shrink-0 mx-[20px] transition-all duration-300 flex flex-col justify-end w-[280px]
+                      relative flex-shrink-0 transition-all duration-300 flex flex-col justify-end w-[var(--card-w)] mx-[calc(var(--gap)/2)]
                       ${isActive ? 'z-10' : 'opacity-30 grayscale blur-[2px]'}
-                      ${isDone ? 'opacity-0 scale-90 translate-y-4 pointer-events-none' : ''} 
+                      ${isDone ? '!opacity-0 scale-90 translate-y-4 pointer-events-none' : ''}
                     `}
                >
                  {/* Floating Target Hint (Attached to Card) */}
-                 {isActive && (
-                    <div className="absolute -top-16 left-0 right-0 flex justify-center animate-bounce-slow z-30">
-                         <div className="bg-amber-500 text-slate-950 px-3.5 py-1 rounded-full font-retro text-[9px] border border-amber-400 shadow-md">
-                            TYPE: {word.text[word.typed.length] === ' ' ? 'SPACE' : word.text[word.typed.length]}
-                         </div>
-                    </div>
-                 )}
+                 <div className="h-10 sm:h-12 lg:h-16 short:h-8 flex justify-center items-start">
+                   {isActive && nextChar !== undefined && (
+                     <div className="animate-bounce-slow flex items-center gap-2 lg:gap-3 bg-amber-500 text-slate-950 px-3.5 lg:px-5 py-0.5 lg:py-1 rounded-full border border-amber-400 shadow-md">
+                       <span className="font-retro text-[9px] lg:text-xs">{ui.typeHint}:</span>
+                       <span className="text-xl lg:text-4xl leading-tight font-bold">{hint}</span>
+                     </div>
+                   )}
+                 </div>
 
-                 <div className={`
-                    h-36 rounded-2xl border flex flex-col items-center justify-center p-4
+                 <div
+                   key={isActive ? flash?.nonce : undefined}
+                   className={`
+                    h-[clamp(4.5rem,20dvh,9rem)] lg:h-[clamp(9rem,24dvh,16rem)] rounded-2xl lg:rounded-3xl border flex flex-col items-center justify-center p-3 sm:p-4 lg:p-6
                     transition-all duration-200
-                    ${word.isSuccess ? '!border-green-400 !bg-green-950/20 !shadow-[0_0_30px_rgba(34,197,94,0.3)] animate-success' :
-                      word.isError ? '!border-red-500 !bg-red-950/30 !shadow-[0_0_30px_rgba(239,68,68,0.3)] animate-[shake_0.4s_ease-in-out]' :
+                    ${cardFlash === 'success' ? '!border-green-400 !bg-green-950/20 !shadow-[0_0_30px_rgba(34,197,94,0.3)] animate-success' :
+                      cardFlash === 'error' ? '!border-red-500 !bg-red-950/30 !shadow-[0_0_30px_rgba(239,68,68,0.3)] animate-shake' :
                       isActive ? 'bg-slate-900/60 border-cyan-500/30 shadow-[0_0_30px_rgba(34,211,238,0.15)]' : 'bg-slate-950/40 border-slate-900'}
                   `}>
                     {/* Main Text */}
-                    <div className="text-4xl font-bold font-mono tracking-wider text-center leading-none mb-2" dir={language.isRTL ? "rtl" : "ltr"}>
+                    <div className={`${wordSizeClass(word.text.length)} font-bold tracking-wider text-center leading-tight break-all`} dir={language.isRTL ? "rtl" : "ltr"}>
                         <span className="text-cyan-400 drop-shadow-[0_0_5px_rgba(34,211,238,0.5)]">{word.typed}</span>
-                        <span className={`inline-block border-b-2 min-w-[20px] ${word.isError ? "text-red-400 border-red-500 animate-pulse" : "text-white border-amber-400 bg-white/10 rounded px-1"}`}>
+                        <span className={`inline-block border-b-2 min-w-[0.6em] ${cardFlash === 'error' ? "text-red-400 border-red-500 animate-pulse" : "text-white border-amber-400 bg-white/10 rounded px-1"}`}>
                             {word.text.slice(word.typed.length, word.typed.length + 1)}
                         </span>
                         <span className="text-slate-500">
@@ -518,9 +424,9 @@ const GameEngine: React.FC<GameEngineProps> = ({ language, showHands, uiLanguage
                         </span>
                     </div>
 
-                    {/* Subtext */}
-                    {language.id === Language.KOREAN && (
-                       <div className="text-sm text-slate-400 font-retro mt-2">
+                    {/* Original word when the keystrokes differ (Hangul syllables, voiced kana, accents) */}
+                    {word.display !== word.text && (
+                       <div className="text-base sm:text-lg lg:text-3xl text-slate-400 mt-1 sm:mt-2 lg:mt-3" dir={language.isRTL ? "rtl" : "ltr"}>
                           {word.display}
                        </div>
                     )}
@@ -529,26 +435,26 @@ const GameEngine: React.FC<GameEngineProps> = ({ language, showHands, uiLanguage
              );
            })}
         </div>
-      </div>
+      </main>
 
       {/* Opponent Progress Tracks in Multiplayer */}
       {multiplayers.length > 1 && (
-        <div className="flex-none bg-slate-950/60 border-t border-cyan-500/10 px-6 py-3 w-full flex flex-col gap-2 z-30 relative backdrop-blur-md">
-           <div className="text-[9px] font-retro text-cyan-400/80 uppercase tracking-widest mb-1 text-center md:text-left">LIVE RACERS</div>
-           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+        <div className="flex-none bg-slate-950/60 border-t border-cyan-500/10 px-3 sm:px-6 py-2 sm:py-3 w-full flex flex-col gap-1.5 z-30 relative backdrop-blur-md max-h-[22dvh] overflow-y-auto custom-scrollbar">
+           <div className="text-[9px] font-retro text-cyan-400/80 uppercase tracking-widest text-center md:text-left">{ui.liveRacers}</div>
+           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 sm:gap-2">
              {multiplayers.map(p => {
-               const isLocal = p.id === multiplayerService.getSession()?.provider.awareness.clientID;
+               const isLocal = p.id === localId;
                return (
-                 <div key={p.id} className={`flex items-center justify-between p-2 rounded-xl border ${isLocal ? 'border-cyan-500/25 bg-cyan-950/20' : 'border-slate-800 bg-slate-950/40'}`}>
-                    <div className="flex items-center gap-2">
+                 <div key={p.id} className={`flex items-center justify-between px-2 py-1.5 rounded-xl border ${isLocal ? 'border-cyan-500/25 bg-cyan-950/20' : 'border-slate-800 bg-slate-950/40'}`}>
+                    <div className="flex items-center gap-2 flex-none">
                       <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: p.color }} />
-                      <span className="font-retro text-[9px] text-slate-200 uppercase">{p.name} {isLocal && '(YOU)'}</span>
+                      <span className="font-retro text-[9px] text-slate-200 uppercase">{p.name} {isLocal && `(${ui.you})`}</span>
                     </div>
                     <div className="flex items-center gap-3 flex-1 justify-end ml-4">
-                       <div className="w-24 bg-slate-900 h-1.5 rounded-full overflow-hidden border border-slate-850">
+                       <div className="w-full max-w-[6rem] bg-slate-900 h-1.5 rounded-full overflow-hidden border border-slate-800">
                           <div className="h-full rounded-full transition-all duration-300" style={{ width: `${p.progress}%`, backgroundColor: p.color }} />
                        </div>
-                       <span className="font-vt323 text-cyan-300 text-xs w-12 text-right">{p.wpm} WPM</span>
+                       <span className="font-vt323 text-cyan-300 text-xs w-14 text-right flex-none">{p.isFinished ? '🏁 ' : ''}{p.wpm} {ui.wpm}</span>
                     </div>
                  </div>
                );
@@ -557,38 +463,21 @@ const GameEngine: React.FC<GameEngineProps> = ({ language, showHands, uiLanguage
         </div>
       )}
 
-      {/* Bottom Keyboard Area - Fixed Height */}
-      <div className="flex-none bg-[#05070d]/80 border-t border-cyan-500/10 backdrop-blur-md relative z-30 w-full flex justify-center py-4">
-         <div className="w-full max-w-5xl">
-            <VirtualKeyboard 
-                mappings={language.mappings} 
-                activeKeyCode={activeCode} 
+      {/* Bottom Keyboard Area */}
+      <div className="flex-none bg-[#05070d]/80 border-t border-cyan-500/10 backdrop-blur-md relative z-30 w-full flex justify-center pt-1 sm:pt-3 pb-[max(0.25rem,env(safe-area-inset-bottom))] sm:pb-4">
+         <div className="w-full max-w-5xl lg:max-w-6xl 2xl:max-w-[90rem]">
+            <VirtualKeyboard
+                mappings={language.mappings}
+                activeKeyCode={nextKey?.code ?? null}
                 lastPressedCode={lastPressed}
-                needsShift={needsShift}
+                needsShift={nextKey?.shift ?? false}
                 showHands={showHands}
+                showNumberRow={showNumberRow}
+                spaceLabel={ui.space}
                 onKeyTap={handleVirtualTap}
             />
          </div>
       </div>
-      
-      <style>{`
-        @keyframes shake {
-          10%, 90% { transform: translate3d(-2px, 0, 0); }
-          20%, 80% { transform: translate3d(4px, 0, 0); }
-          30%, 50%, 70% { transform: translate3d(-6px, 0, 0); }
-          40%, 60% { transform: translate3d(6px, 0, 0); }
-        }
-        @keyframes success-pulse {
-          0%, 100% { transform: scale(1); }
-          50% { transform: scale(1.02); }
-        }
-        .animate-bounce-slow {
-          animation: bounce 2s infinite;
-        }
-        .animate-success {
-          animation: success-pulse 0.25s ease-in-out;
-        }
-      `}</style>
     </div>
   );
 };

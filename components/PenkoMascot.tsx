@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { PENKO_ANIMATIONS } from '../penko_anim';
 
 interface PenkoMascotProps {
@@ -28,7 +28,6 @@ const COLORS = {
 };
 
 export const PenkoMascot: React.FC<PenkoMascotProps> = React.memo(({ pose = 'idle', size = 64, className = '' }) => {
-  const pixelSize = size / 16;
   const [frameIndex, setFrameIndex] = useState(0);
 
   const activePose = pose in PENKO_ANIMATIONS ? pose : 'idle';
@@ -47,36 +46,25 @@ export const PenkoMascot: React.FC<PenkoMascotProps> = React.memo(({ pose = 'idl
     return () => clearInterval(interval);
   }, [frames, activePose]);
 
-  const matrix = useMemo(() => {
-    const currentFrame = frames[frameIndex] || frames[0];
-    return currentFrame;
-  }, [frames, frameIndex]);
+  const matrix = frames[frameIndex] || frames[0];
 
   return (
-    <div
-      className={`select-none pointer-events-none will-change-transform ${className}`}
-      style={{
-        width: size,
-        height: size,
-        display: 'grid',
-        gridTemplateColumns: `repeat(16, ${pixelSize}px)`,
-        gridTemplateRows: `repeat(16, ${pixelSize}px)`,
-        imageRendering: 'pixelated',
-      }}
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className={`select-none pointer-events-none ${className}`}
     >
       {matrix.map((row: number[], y: number) =>
-        row.map((cell: number, x: number) => (
-          <div
-            key={`${x}-${y}`}
-            style={{
-              backgroundColor: COLORS[cell as keyof typeof COLORS] || 'transparent',
-              width: pixelSize,
-              height: pixelSize,
-            }}
-          />
-        ))
+        row.map((cell: number, x: number) =>
+          cell === 0 ? null : (
+            <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill={COLORS[cell as keyof typeof COLORS]} />
+          )
+        )
       )}
-    </div>
+    </svg>
   );
 });
 

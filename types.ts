@@ -4,8 +4,7 @@ export enum GameState {
   PLAYING,
   GAME_OVER,
   LEADERBOARD,
-  VICTORY,
-  MANUAL
+  VICTORY
 }
 
 export enum Language {
@@ -40,6 +39,8 @@ export enum InterfaceLanguage {
   HEBREW = 'HE'
 }
 
+export type LessonMode = 'all' | 'home' | 'no-shift';
+
 export interface KeyMapping {
   code: string; // DOM Level 3 code (e.g., 'KeyQ')
   char: string; // The target character (e.g., 'ㅂ')
@@ -62,8 +63,6 @@ export interface WordObject {
   display: string; // The original text for display (e.g. the full Hangul block)
   typed: string; // The part correctly typed so far
   isCompleted: boolean;
-  isError?: boolean; // Visual state for shake effect (red)
-  isSuccess?: boolean; // Visual state for success flash (green)
 }
 
 export interface LeaderboardEntry {

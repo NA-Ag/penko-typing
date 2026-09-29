@@ -1,93 +1,62 @@
 import path from 'path';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(({ mode }) => {
-    const env = loadEnv(mode, '.', '');
-    return {
-      server: {
-        port: 3000,
-        host: '0.0.0.0',
+const fontCache = (urlPattern: RegExp, cacheName: string) => ({
+  urlPattern,
+  handler: 'CacheFirst' as const,
+  options: {
+    cacheName,
+    expiration: {
+      maxEntries: 10,
+      maxAgeSeconds: 60 * 60 * 24 * 365
+    },
+    cacheableResponse: {
+      statuses: [0, 200]
+    }
+  }
+});
+
+export default defineConfig({
+  server: {
+    port: 3000,
+    host: '0.0.0.0',
+  },
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['penko-typing-icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'],
+      manifest: {
+        name: 'Penko Typing',
+        short_name: 'Penko Typing',
+        description: 'Retro arcade-style typing game for learning non-Latin keyboard layouts',
+        theme_color: '#0f172a',
+        background_color: '#0f172a',
+        display: 'standalone',
+        orientation: 'any',
+        start_url: '/',
+        categories: ['education', 'games'],
+        icons: [
+          { src: '/penko-typing-icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+        ]
       },
-      plugins: [
-        react(),
-        VitePWA({
-          registerType: 'autoUpdate',
-          includeAssets: ['penguin-logo.svg'],
-          manifest: {
-            name: 'Penko Typing',
-            short_name: 'Penko Typing',
-            description: 'Retro arcade-style typing game for learning non-Latin keyboard layouts',
-            theme_color: '#22d3ee',
-            background_color: '#0f172a',
-            display: 'standalone',
-            icons: [
-              {
-                src: '/penguin-logo.svg',
-                sizes: 'any',
-                type: 'image/svg+xml',
-                purpose: 'any maskable'
-              }
-            ]
-          },
-          workbox: {
-            globPatterns: ['**/*.{js,css,html,svg,png,ico,txt,woff2}'],
-            runtimeCaching: [
-              {
-                urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-                handler: 'CacheFirst',
-                options: {
-                  cacheName: 'google-fonts-cache',
-                  expiration: {
-                    maxEntries: 10,
-                    maxAgeSeconds: 60 * 60 * 24 * 365
-                  },
-                  cacheableResponse: {
-                    statuses: [0, 200]
-                  }
-                }
-              },
-              {
-                urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-                handler: 'CacheFirst',
-                options: {
-                  cacheName: 'gstatic-fonts-cache',
-                  expiration: {
-                    maxEntries: 10,
-                    maxAgeSeconds: 60 * 60 * 24 * 365
-                  },
-                  cacheableResponse: {
-                    statuses: [0, 200]
-                  }
-                }
-              },
-              {
-                urlPattern: /^https:\/\/cdn\.tailwindcss\.com\/.*/i,
-                handler: 'CacheFirst',
-                options: {
-                  cacheName: 'tailwind-cdn-cache',
-                  expiration: {
-                    maxEntries: 10,
-                    maxAgeSeconds: 60 * 60 * 24 * 365
-                  },
-                  cacheableResponse: {
-                    statuses: [0, 200]
-                  }
-                }
-              }
-            ]
-          }
-        })
-      ],
-      define: {
-        'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-        'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY)
-      },
-      resolve: {
-        alias: {
-          '@': path.resolve(__dirname, '.'),
-        }
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,txt,woff2}'],
+        runtimeCaching: [
+          fontCache(/^https:\/\/fonts\.googleapis\.com\/.*/i, 'google-fonts-cache'),
+          fontCache(/^https:\/\/fonts\.gstatic\.com\/.*/i, 'gstatic-fonts-cache')
+        ]
       }
-    };
+    })
+  ],
+  resolve: {
+    alias: {
+      '@': path.resolve(__dirname, '.'),
+    }
+  }
 });

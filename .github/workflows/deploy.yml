@@ -35,6 +35,8 @@ jobs:
         run: npm run build
         env:
           NODE_ENV: production
+          # Comma-separated y-webrtc signaling servers; multiplayer is hidden when empty
+          VITE_SIGNALING_URLS: ${{ vars.VITE_SIGNALING_URLS }}
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
