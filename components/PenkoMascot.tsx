@@ -36,7 +36,7 @@ export const PenkoMascot: React.FC<PenkoMascotProps> = React.memo(({ pose = 'idl
   // Cycle animation frames
   useEffect(() => {
     setFrameIndex(0);
-    if (!frames || frames.length <= 1) return;
+    if (!frames || frames.length <= 1 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
     const fps = activePose === 'talk' ? 250 : activePose === 'hurt' ? 200 : 350;
     const interval = setInterval(() => {

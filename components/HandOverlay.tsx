@@ -15,22 +15,10 @@ const HandOverlay: React.FC<HandOverlayProps> = ({ activeCode }) => {
 
   const isFingerActive = (fingerIndex: number) => activeFinger === fingerIndex;
 
-  // We use a single SVG for both hands to ensure they are spaced correctly relative to the full keyboard width
   return (
-    <div className="w-full h-full relative opacity-60">
-       <svg viewBox="0 0 800 300" preserveAspectRatio="xMidYMax slice" className="w-full h-full">
-          <defs>
-            <filter id="glow">
-              <feGaussianBlur stdDeviation="2.5" result="coloredBlur"/>
-              <feMerge>
-                <feMergeNode in="coloredBlur"/>
-                <feMergeNode in="SourceGraphic"/>
-              </feMerge>
-            </filter>
-          </defs>
-
-          {/* LEFT HAND (Shifted to x=145 so index aligns with F) */}
-          <g transform="translate(145, 100)">
+    <div className="hand-guides" aria-hidden="true">
+      <svg viewBox="0 8 253 225">
+        <g>
             {/* Pinky (0) */}
             <path d="M20 120 L20 80 L50 80 L50 120" 
                   className={`transition-all duration-100 ${isFingerActive(0) ? 'fill-yellow-400/80 stroke-yellow-200 -translate-y-4' : 'fill-cyan-500/20 stroke-cyan-400/50'}`} 
@@ -48,7 +36,7 @@ const HandOverlay: React.FC<HandOverlayProps> = ({ activeCode }) => {
                   className={`transition-all duration-100 ${isFingerActive(3) ? 'fill-yellow-400/80 stroke-yellow-200 -translate-y-4' : 'fill-cyan-500/20 stroke-cyan-400/50'}`} 
                   strokeWidth="3" />
             {/* Thumb (4) */}
-            <path d="M180 140 L220 120 L240 140 L220 160" 
+            <path d="M170 120 L200 100 L230 120 L200 160" 
                   className={`transition-all duration-100 ${isFingerActive(4) ? 'fill-yellow-400/80 stroke-yellow-200 -translate-y-2' : 'fill-cyan-500/20 stroke-cyan-400/50'}`} 
                   strokeWidth="3" />
             
@@ -57,10 +45,11 @@ const HandOverlay: React.FC<HandOverlayProps> = ({ activeCode }) => {
           </g>
 
 
-          {/* RIGHT HAND (Centered around J key - approx 65% width) */}
-          <g transform="translate(420, 100)">
+      </svg>
+      <svg viewBox="-14 8 253 225">
+          <g>
              {/* Thumb (5) */}
-             <path d="M40 140 L20 120 L0 140 L20 160" 
+             <path d="M50 120 L20 100 L-10 120 L20 160" 
                   className={`transition-all duration-100 ${isFingerActive(5) ? 'fill-yellow-400/80 stroke-yellow-200 -translate-y-2' : 'fill-cyan-500/20 stroke-cyan-400/50'}`} 
                   strokeWidth="3" />
              {/* Index (6) */}

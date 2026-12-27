@@ -1,23 +1,28 @@
+import Picker from './Picker';
 import React from 'react';
 import { LeaderboardEntry, Language, InterfaceLanguage } from '../types';
 import { LANGUAGES, UI_STRINGS } from '../constants';
 
 interface LeaderboardProps {
+  categoryLabel:(category:string)=>string;
   entries: LeaderboardEntry[];
   currentLanguage: Language;
   uiLanguage: InterfaceLanguage;
   onClose: () => void;
 }
 
-const Leaderboard: React.FC<LeaderboardProps> = ({ entries, currentLanguage, uiLanguage, onClose }) => {
+const Leaderboard: React.FC<LeaderboardProps> = ({ categoryLabel, entries, currentLanguage, uiLanguage, onClose }) => {
   const ui = UI_STRINGS[uiLanguage];
-  const filteredEntries = entries
-    .filter(e => e.languageId === currentLanguage)
-    .sort((a, b) => b.score - a.score)
+  const local = entries
+    .filter(e => e.languageId === currentLanguage);
+  const categories = [...new Set(local.map(e=>e.category || '').reverse())];
+  const [category,setCategory] = React.useState(categories[0]);
+  const filteredEntries = local.filter(e=>(e.category || '')===category)
+    .sort((a,b)=>b.score-a.score || b.wpm-a.wpm)
     .slice(0, 10);
 
   return (
-    <div className="min-h-full flex flex-col items-center justify-center p-3 sm:p-4 md:p-8">
+    <div className="score-page min-h-full flex flex-col items-center justify-center p-3 sm:p-4 md:p-8">
       <div className="w-full max-w-3xl lg:max-w-4xl bg-slate-800 border-4 border-amber-500 shadow-[8px_8px_0_rgba(0,0,0,0.5)] relative">
 
         {/* Header */}
@@ -31,6 +36,8 @@ const Leaderboard: React.FC<LeaderboardProps> = ({ entries, currentLanguage, uiL
         <div className="bg-slate-900 p-3 sm:p-4 border-b-2 border-slate-700">
           <div className="text-center text-cyan-400 font-retro text-[10px] sm:text-sm md:text-base uppercase tracking-widest leading-relaxed">
             {LANGUAGES[currentLanguage].name}
+            {!!categories.length && <Picker label={ui.highScores} options={categories.map(categoryLabel)}
+              index={categories.indexOf(category)} choose={i=>setCategory(categories[i])}/>}
           </div>
         </div>
 

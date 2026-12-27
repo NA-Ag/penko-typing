@@ -66,6 +66,8 @@ export interface WordObject {
 }
 
 export interface LeaderboardEntry {
+  category?: string;
+  accuracy?: number;
   name: string;
   score: number;
   wpm: number;

@@ -1,4 +1,8 @@
 
+import { arcade } from '../arcadeText';
+import { coach } from '../coachText';
+import { goal } from '../progress';
+import { modes } from '../training';
 import React, { useEffect } from 'react';
 import { InterfaceLanguage } from '../types';
 import { UI_STRINGS, MANUAL_CONTENT } from '../constants';
@@ -10,6 +14,7 @@ interface ManualProps {
 
 const Manual: React.FC<ManualProps> = ({ uiLanguage, onClose }) => {
   const ui = UI_STRINGS[uiLanguage];
+  const t = {...arcade[uiLanguage],...coach[uiLanguage]};
   const content = MANUAL_CONTENT[uiLanguage];
 
   const isRTL = [InterfaceLanguage.ARABIC, InterfaceLanguage.HEBREW].includes(uiLanguage);
@@ -34,7 +39,7 @@ const Manual: React.FC<ManualProps> = ({ uiLanguage, onClose }) => {
         {/* Header */}
         <div className="bg-slate-800 text-white p-3 sm:p-4 border-b-4 border-slate-900 sticky top-0 z-10 flex justify-between items-center gap-2 shrink-0">
            <h2 id="manual-title" className="text-sm sm:text-2xl font-retro text-amber-400 leading-relaxed">{ui.manualTitle}</h2>
-           <button onClick={onClose} aria-label={ui.manualClose} className="text-white hover:text-red-400 font-bold text-2xl px-2 flex-none">X</button>
+           <button autoFocus onClick={onClose} aria-label={ui.manualClose} className="text-white hover:text-red-400 font-bold text-2xl px-2 flex-none">X</button>
         </div>
 
         {/* Content */}
@@ -54,6 +59,16 @@ const Manual: React.FC<ManualProps> = ({ uiLanguage, onClose }) => {
               </ul>
            </section>
 
+           <section>
+             <h3 className="text-2xl font-bold mb-2 uppercase border-b-2 border-slate-400">{t.mode}</h3>
+             {modes.map(mode=><p key={mode} className="mb-3"><strong>{t[mode]}</strong> · {t.tips[mode]}</p>)}
+             <p><strong>{t.daily}</strong> · {t.tips.ice}</p>
+             <p><strong>{t.reading}</strong> · {ui.typeHint} ␣ = {ui.space}</p>
+             <p><strong>{t.custom}</strong> · {t.invalid} → {ui.selectLang}</p>
+             <p><strong>{t.school}</strong> · ★ {t.goal} ≥ {goal}% · {t.fade}</p>
+             <p><strong>{t.keys}</strong> · {t.position} / {t.native}</p>
+             <p><strong>{t.review}</strong> · {t.map} → !</p>
+           </section>
            <section>
               <h3 className="text-2xl font-bold mb-2 uppercase border-b-2 border-slate-400 pb-1">{content.tipsTitle}</h3>
               <ul className={`list-disc space-y-2 ${isRTL ? 'pr-6' : 'pl-6'}`}>

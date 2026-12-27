@@ -31,6 +31,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "test": "node --experimental-transform-types tests/training.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

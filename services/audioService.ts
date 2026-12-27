@@ -15,16 +15,17 @@ class AudioService {
 
   private initCtx() {
     if (!this.ctx) {
-      this.ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const Audio = window.AudioContext || (window as any).webkitAudioContext;
+      if (!Audio) return;
+      try { this.ctx = new Audio(); } catch { return; }
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      this.ctx.resume().catch(() => {});
     }
   }
 
   public setProfile(profile: SoundProfile) {
     this.currentProfile = profile;
-    this.initCtx();
   }
 
   public getProfile(): SoundProfile {
@@ -52,6 +53,7 @@ class AudioService {
   }
 
   public playSuccess() {
+    if (this.currentProfile === "off") return;
     this.initCtx();
     if (!this.ctx) return;
     const time = this.ctx.currentTime;
@@ -62,6 +64,7 @@ class AudioService {
   }
 
   public playError() {
+    if (this.currentProfile === "off") return;
     this.initCtx();
     if (!this.ctx) return;
     const time = this.ctx.currentTime;

@@ -1,5 +1,5 @@
 
-import { Language, LanguageConfig, InterfaceLanguage, ManualContent } from './types';
+import { Language, type LanguageConfig, InterfaceLanguage, type ManualContent } from './types.ts';
 
 // Penko SVG
 export const PENKO_SVG_PATH = "M6 2C4 2 3 3 3 5V19C3 21 4 22 6 22H18C20 22 21 21 21 19V5C21 3 20 2 18 2H6M8 6H10V8H8V6M14 6H16V8H14V6M11 10H13V12H11V10M6 14H18V18H6V14Z";

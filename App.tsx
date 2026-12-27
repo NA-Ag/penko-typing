@@ -1,10 +1,19 @@
+import Picker from './components/Picker';
 import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { GameState, Language, LeaderboardEntry, InterfaceLanguage, LessonMode } from './types';
 import { LANGUAGES, SORTED_LANGUAGES, UI_STRINGS } from './constants';
 import GameEngine from './components/GameEngine';
 import Leaderboard from './components/Leaderboard';
 import Manual from './components/Manual';
-import PenkoMascot from './components/PenkoMascot';
+import { Polar, Logo } from './components/Polar';
+import { KeyMap } from './components/KeyMap';
+import {coach} from './coachText';
+import {History} from './components/History';
+import {passage,readings} from './practice';
+import {advance,empty,goal,type Progress} from './progress';
+import { weakKeys, modes, type Options, type Mode, type Report } from './training';
+import { arcade } from './arcadeText';
+import { audioService } from './services/audioService';
 import { multiplayerService, MatchSettings } from './services/multiplayerService';
 
 // QR generation/scanning is only needed once someone opens multiplayer
@@ -112,10 +121,10 @@ const App: React.FC = () => {
   const [gameState, setGameState] = useState<GameState>(GameState.MENU);
   const [selectedLang, setSelectedLang] = useState<Language>(initialSettings.selectedLang);
   const [uiLang, setUiLang] = useState<InterfaceLanguage>(initialSettings.uiLang);
-  const [langDropdownOpen, setLangDropdownOpen] = useState(false);
+
   const [showManual, setShowManual] = useState(false);
 
-  const [stats, setStats] = useState({ score: 0, wpm: 0 });
+
   const [showHands, setShowHands] = useState(initialSettings.showHands);
   const [lessonMode, setLessonMode] = useState<LessonMode>(initialSettings.lessonMode);
   const [seed, setSeed] = useState(randomSeed);
@@ -129,400 +138,206 @@ const App: React.FC = () => {
   const [pendingRoom, setPendingRoom] = useState(ROOM_FROM_URL);
   const [showMultiplayer, setShowMultiplayer] = useState(!!ROOM_FROM_URL && multiplayerService.isAvailable);
 
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [mode,setMode] = useState<Mode>('ice');
+  const [stage,setStage] = useState(0);
+  const [review,setReview] = useState<string[]>([]);
+  const [report,setReport] = useState<Report>();
+  const [source,setSource]=useState('');
+  const [newRecord,setNewRecord]=useState(false);
+  const [tone,setTone]=useState<'blue'|'red'|'typewriter'>(()=> {
+    const tone=readJson<string>('penko_tone');
+    return tone==='red'||tone==='typewriter'?tone:'blue';
+  });
+  const [prefs,setPrefs] = useState(()=>{
+    const saved = readJson<Record<string,boolean>>('penko_arcade_v1');
+    return {native:saved?.native===true,large:saved?.large===true,fade:saved?.fade!==false,sound:saved?.sound!==false, shift:saved?.shift===true, contrast:saved?.contrast===true, save:saved?.save===true};
+  });
 
-  const ui = UI_STRINGS[uiLang];
-  const isRTL = uiLang === InterfaceLanguage.ARABIC || uiLang === InterfaceLanguage.HEBREW;
-
-  useEffect(() => {
-    writeJson(SETTINGS_KEY, { uiLang, selectedLang, showHands, lessonMode, mpName });
-  }, [uiLang, selectedLang, showHands, lessonMode, mpName]);
-
-  useEffect(() => {
-    document.documentElement.lang = uiLang.toLowerCase();
-  }, [uiLang]);
-
-  // Close the language dropdown on outside click or Escape
-  useEffect(() => {
-    if (!langDropdownOpen) return;
-    const onPointer = (e: PointerEvent) => {
-      if (!dropdownRef.current?.contains(e.target as Node)) setLangDropdownOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setLangDropdownOpen(false);
-    document.addEventListener('pointerdown', onPointer);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onPointer);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [langDropdownOpen]);
-
-  const saveScore = () => {
-    if (!playerName) return;
-
-    const newEntry: LeaderboardEntry = {
-      name: playerName.toUpperCase().slice(0, 3), // Arcade style 3 letters
-      score: stats.score,
-      wpm: stats.wpm,
-      date: Date.now(),
-      languageId: selectedLang
-    };
-
-    const updated = [...leaderboard, newEntry];
-    setLeaderboard(updated);
-    writeJson(STORAGE_KEY, updated);
+  const [progress,setProgress] = useState<Progress>(()=>readJson<Progress>('penko_learning_v1') ?? {});
+  const learned = progress[selectedLang] ?? empty;
+  const ui = UI_STRINGS[uiLang], t = {...arcade[uiLang],...coach[uiLang]}, labels = LEVEL_LABELS[uiLang];
+  const language = LANGUAGES[selectedLang];
+  const isRTL = uiLang===InterfaceLanguage.ARABIC || uiLang===InterfaceLanguage.HEBREW;
+  const levels = {home:labels.home,'no-shift':labels.noShift,all:labels.all};
+  const tones=['blue','red','typewriter'] as const;
+  const interfaces=Object.keys(INTERFACE_LANGUAGE_NAMES) as InterfaceLanguage[];
+  const layouts = ['English','Español','Français','Deutsch','Italiano','Português','Türkçe','Русский','Українська','العربية','עברית','한국어','かな','注音'];
+  const custom=mode==='custom'?passage(language,source):null;
+  const nextStage=t.stages.findIndex((_,i)=>(learned.grades?.[i]??0)<goal);
+  const mastery=learned.grades?.filter(v=>v>=goal).length??0;
+  const today=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
+  const allModes:Mode[]=[...modes,'reading','custom','daily'];
+  const glyphs = ['◆','✎','⚡︎','❄︎','☾','◎','⌨︎','▤','✐','☀︎'];
+  const shell = useRef<HTMLDivElement>(null);
+  const stageTitle = (i:number)=>t.stages[i===7 && !language.mappings.some(m=>m.shiftChar&&!language.mappings.some(k=>k.char===m.shiftChar))?6:i];
+  const options:Options = {mode,stage,level:lessonMode,review,source,native:prefs.native&&!multiplayerService.getSession(),large:prefs.large,fade:prefs.fade};
+  useEffect(()=>{
+    writeJson(SETTINGS_KEY,{uiLang,selectedLang,showHands,lessonMode,mpName});
+    document.documentElement.lang=uiLang.toLowerCase();
+  },[uiLang,selectedLang,showHands,lessonMode,mpName]);
+  useEffect(()=>{
+    writeJson('penko_arcade_v1',prefs);
+    writeJson('penko_tone',tone);
+    audioService.setProfile(prefs.sound?tone:'off');
+  },[prefs,tone]);
+  useEffect(()=>{
+    if (prefs.save) writeJson('penko_learning_v1',progress);
+  },[progress,prefs.save]);
+  useEffect(()=>{shell.current?.scrollTo(0,0);},[gameState]);
+  function toMenu() {
+    multiplayerService.cleanup();
+    if (mode==='review') setMode('ice');
+    setGameState(GameState.MENU);
+  }
+  function start(next=mode,step=stage,keys=review) {
+    multiplayerService.cleanup();
+    setMode(next); setStage(step); setReview(keys);
+    setPlayerName(''); setSeed(next==='daily'?Number(today().replaceAll('-','')):randomSeed());
+    setGameState(GameState.PLAYING);
+  }
+  function handleMatchStart(settings:MatchSettings) {
+    setSelectedLang(settings.language); setLessonMode(settings.lessonMode);
+    setMode('ice'); setSeed(settings.seed); setPlayerName('');
+    setPendingRoom(undefined); setShowMultiplayer(false); setShowManual(false);
+    setGameState(GameState.PLAYING);
+  }
+  function categoryFor(result:Report) {
+    const level=mode==='school'?stage:['review','reading','custom'].includes(mode)?'':lessonMode;
+    return [mode,level,result.input,prefs.shift&&result.input!=='keys'?'manual':'',
+      options.native&&result.input!=='tap'?'native':'position'].join('|');
+  }
+  function finish(result:Report) {
+    const category=categoryFor(result);
+    const previous=learned.records?.[category];
+    setNewRecord(previous!==undefined && result.score>previous);
+    setProgress({...progress,[selectedLang]:advance(learned,result,mode,stage,today(),category)});
+    setReport(result);
+    setGameState(GameState.GAME_OVER);
+  }
+  function saveScore(e:React.FormEvent) {
+    e.preventDefault();
+    if (!playerName.trim() || !report) return;
+    const category=categoryFor(report);
+    const entry = {name:playerName.trim().toUpperCase().slice(0,3),date:Date.now(),languageId:selectedLang,
+      score:report.score,wpm:report.wpm,accuracy:report.accuracy,category};
+    const updated = [...leaderboard,entry];
+    setLeaderboard(updated); writeJson(STORAGE_KEY,updated);
     multiplayerService.cleanup();
     setGameState(GameState.LEADERBOARD);
-  };
+  }
+  function categoryLabel(category:string) {
+    if (!category) return t.legacy;
+    const [m,l,k,manual,method] = category.split('|');
+    return [t[m as Mode],m==='school'?stageTitle(Number(l)):levels[l as LessonMode],t[k as Report['input']],manual&&t.shift,method==='native'?t.native:!method?t.legacy:''].filter(Boolean).join(' · ');
+  }
+  function reviewButton(hits:Report['hits']) {
+    const missed=weakKeys(hits);
+    return missed.length>0 && <button className="action" onClick={()=>start('review',0,missed)}>{t.review} <bdi>{missed.map(c=>c===' '?'␣':c).join(' ')}</bdi></button>;
+  }
+  return (<div ref={shell} className={'arcade'+(prefs.contrast?' contrast':'')} dir={isRTL?'rtl':'ltr'}>
+    {gameState===GameState.MENU && <main className="lobby" inert={showManual||showMultiplayer}>
+      <nav>
+        <Picker globe label={t.language} options={interfaces.map(id=>INTERFACE_LANGUAGE_NAMES[id])}
+          index={interfaces.indexOf(uiLang)} choose={i=>setUiLang(interfaces[i])}/>
+        <small>◆ {ui.offlineCapable}</small>
+        <button onClick={()=>setShowManual(true)}>{ui.manual}</button>
+        <button onClick={()=>setGameState(GameState.LEADERBOARD)}>★ {ui.leaderboard}</button>
+      </nav>
+      <div className="hero"><Polar/><Logo/><p>{ui.subtitle}</p></div>
+      <div className="quick">
+        <button onClick={()=>start('school',Math.max(0,nextStage))}>
+          <strong>▶ {nextStage<0?t.graduate:learned.grades?.some(Boolean)?t.continue:t.learn}</strong>
+          <span>{layouts[SORTED_LANGUAGES.indexOf(selectedLang)]} · {stageTitle(Math.max(0,nextStage))}</span>
+        </button>
+        <div className="steps" aria-label={t.school}>
+          {t.stages.map((_,i)=><button key={i} title={stageTitle(i)} aria-label={stageTitle(i)}
+            className={(learned.grades?.[i]??0)>=goal?'passed':i===nextStage?'up-next':''} onClick={()=>start('school',i)}>
+            {(learned.grades?.[i]??0)>=goal?'★':i+1}</button>)}
+        </div>
+      </div>
+      <div className="setup">
+        <section>
+          <h2><i>01</i>{ui.selectLang}</h2>
+          <div className="layouts">
+            {SORTED_LANGUAGES.map((id,i)=><button key={id} title={LANGUAGES[id].name} aria-pressed={selectedLang===id}
+              onClick={()=>setSelectedLang(id)}><bdi>{layouts[i]}</bdi></button>)}
+          </div>
+          {!['school','explore','reading','custom'].includes(mode) && <div className="level">{labels.title}
+            <Picker label={labels.title} options={LESSON_MODES.map(l=>levels[l])} index={LESSON_MODES.indexOf(lessonMode)}
+              choose={i=>setLessonMode(LESSON_MODES[i])}/>
+          </div>}
+          {mode==='school' && <div className="level">{labels.title}
+            <Picker label={labels.title} index={stage} choose={setStage} options={t.stages.map((_,i)=>
+              ((learned.grades?.[i]??0)>=goal?'★ ':learned.stages.includes(i)?'✓ ':'')+(i+1)+' · '+stageTitle(i)+(learned.grades?.[i]?' '+learned.grades[i]+'%':''))}/>
+          </div>}
+          <div className="level">{t.keys}
+            <Picker label={t.keys} options={[t.position,t.native]} index={Number(prefs.native)}
+              choose={i=>setPrefs({...prefs,native:i===1})}/>
+          </div>
+        </section>
+        <section>
+          <h2><i>02</i>{t.mode}</h2>
+          <div className="modes">
+            {allModes.map((m,i)=><button key={m} aria-pressed={mode===m} onClick={()=>{setMode(m);if(m==='school')setStage(Math.max(0,nextStage));}}>
+              <span aria-hidden="true">{glyphs[i]}</span>{t[m]}</button>)}
+          </div>
+          {custom && <textarea aria-label={t.custom} dir="auto" value={source} placeholder={t.custom} maxLength={2000} onChange={e=>setSource(e.target.value)}/>}
+          <p role="status">{mode==='reading'?<bdi>{readings[selectedLang].split('|')[0]}</bdi>:mode==='daily'?today()+' · '+t.tips.ice:
+            custom?custom.unsupported.length?t.invalid+' · '+custom.unsupported.join(' '):source.length+' / 2000':
+            mode==='school'?t.goal+' ≥ '+goal+'% · '+stageTitle(stage):t.tips[mode]}</p>
+          <button className="launch" disabled={!!custom&&(!custom.words.length||!!custom.unsupported.length)} onClick={()=>start()}>▶ {ui.start}</button>
+          {multiplayerService.isAvailable && mode==='ice' && <button className="action" onClick={()=>setShowMultiplayer(true)}>{ui.multiplayer}</button>}
+        </section>
+        <section className="settings">
+          <h2><i>03</i>{t.settings}</h2>
+          <div className="switches">
+            <label><input type="checkbox" checked={showHands} onChange={()=>setShowHands(!showHands)}/><span>{ui.showHands}</span></label>
+        {(['sound','shift','large','fade','contrast','save'] as const).map(k=><label key={k}><input type="checkbox" checked={prefs[k]} onChange={()=>{
+          setPrefs({...prefs,[k]:!prefs[k]});
+        }}/>{t[k]}</label>)}
+          </div>
+          <div className="level">{t.sound}
+            <Picker label={t.sound} options={tones.map(k=>t[k])} index={tones.indexOf(tone)}
+              choose={i=>{setTone(tones[i]);setPrefs({...prefs,sound:true});}}/>
+          </div>
+        </section>
+      </div>
+      <History learned={learned} progress={progress} lang={uiLang} merge={setProgress}/>
+      {Object.keys(learned.hits).length>0 && <div className="history">
+        <KeyMap hits={learned.hits} language={language} label={t.map+' · '+language.name}/>
+        {reviewButton(learned.hits)}
+      </div>}
 
-  const startGame = () => {
-    multiplayerService.cleanup();
-    setPlayerName('');
-    setSeed(randomSeed());
-    setGameState(GameState.PLAYING);
-  };
-
-  const handleGameOver = (score: number, wpm: number) => {
-    setStats({ score, wpm });
-    setGameState(GameState.GAME_OVER);
-  };
-
-  const toMenu = () => {
-    setGameState(GameState.MENU);
-    multiplayerService.cleanup();
-  };
-
-  // Everyone in the room plays the host's layout, lesson and word list
-  const handleMatchStart = (settings: MatchSettings) => {
-    setSelectedLang(settings.language);
-    setLessonMode(settings.lessonMode);
-    setSeed(settings.seed);
-    setPlayerName('');
-    setPendingRoom(undefined);
-    setShowMultiplayer(false);
-    setShowManual(false);
-    setGameState(GameState.PLAYING);
-  };
-
-  const levelLabels = LEVEL_LABELS[uiLang];
-  const lessonOptions: { mode: LessonMode; label: string }[] = [
-    { mode: 'home', label: levelLabels.home },
-    { mode: 'no-shift', label: levelLabels.noShift },
-    { mode: 'all', label: levelLabels.all }
-  ];
-
-  return (
-    <div className="h-full bg-slate-900 text-cyan-400 flex flex-col relative z-10 overflow-hidden">
-
-      {/* Manual Overlay (handled independently) */}
-      {showManual && (
-        <Manual uiLanguage={uiLang} onClose={() => setShowManual(false)} />
-      )}
-
-      {/* Main Content Switch */}
-      {gameState === GameState.PLAYING ? (
-        <GameEngine
-          language={LANGUAGES[selectedLang]}
-          showHands={showHands}
-          uiLanguage={uiLang}
-          lessonMode={lessonMode}
-          seed={seed}
-          onGameOver={handleGameOver}
-          onExit={toMenu}
-        />
-      ) : (
-        /* Scrollable Container for Non-Game Views */
-        <div className="flex-1 overflow-y-auto overflow-x-hidden w-full custom-scrollbar" dir={isRTL ? 'rtl' : 'ltr'}>
-           <div className="min-h-full flex flex-col">
-
-              {/* MENU VIEW */}
-              {gameState === GameState.MENU && (
-                <div className="flex-1 flex flex-col items-center px-3 sm:px-6 pb-[max(1rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] space-y-5 md:space-y-8">
-
-                  {/* Top Bar for UI Language */}
-                  <div className="w-full max-w-4xl lg:max-w-5xl 2xl:max-w-6xl flex justify-end">
-                    <div className="relative" ref={dropdownRef}>
-                      <button
-                        onClick={() => setLangDropdownOpen(!langDropdownOpen)}
-                        aria-haspopup="listbox"
-                        aria-expanded={langDropdownOpen}
-                        className="flex items-center gap-2 px-3 py-2 bg-slate-800/90 border border-cyan-500/50 rounded text-sm font-bold text-cyan-300 hover:bg-slate-700 hover:border-cyan-400 transition-all shadow-[2px_2px_0_rgba(0,0,0,0.5)]"
-                      >
-                        <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5h12M9 3v2m1.048 9.5A18.022 18.022 0 016.412 9m6.088 9h7M11 21l5-10 5 10M12.751 5C11.783 10.77 8.07 15.61 3 18.129" />
-                        </svg>
-                        <span className="tracking-wide">{INTERFACE_LANGUAGE_NAMES[uiLang]}</span>
-                        <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M19 9l-7 7-7-7" />
-                        </svg>
-                      </button>
-
-                      {/* Dropdown Menu */}
-                      {langDropdownOpen && (
-                        <div role="listbox" className="absolute end-0 mt-2 w-44 z-50 bg-slate-800 border border-cyan-500/50 rounded shadow-[4px_4px_0_rgba(0,0,0,0.5)] overflow-hidden max-h-80 overflow-y-auto custom-scrollbar">
-                          {Object.values(InterfaceLanguage).map((lang) => (
-                            <button
-                              key={lang}
-                              role="option"
-                              aria-selected={uiLang === lang}
-                              onClick={() => {
-                                setUiLang(lang);
-                                setLangDropdownOpen(false);
-                              }}
-                              className={`w-full text-start px-3 py-2 text-base font-medium transition-colors ${
-                                uiLang === lang
-                                  ? 'bg-cyan-600 text-white'
-                                  : 'text-cyan-300 hover:bg-slate-700 hover:text-cyan-100'
-                              }`}
-                            >
-                              {INTERFACE_LANGUAGE_NAMES[lang]}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Logo Section */}
-                  <div className="text-center flex flex-col items-center animate-mascot-idle relative">
-                     <div className="mb-3 sm:mb-4 drop-shadow-[0_0_15px_rgba(34,211,238,0.3)] bg-slate-900/60 p-2 rounded-2xl border border-cyan-500/20">
-                        <PenkoMascot pose="idle" size={96} className="w-16 h-16 sm:w-24 sm:h-24 lg:w-32 lg:h-32" />
-                     </div>
-                     <h1 className="text-2xl min-[400px]:text-3xl sm:text-5xl md:text-7xl font-retro text-transparent bg-clip-text bg-gradient-to-b from-cyan-200 to-cyan-600 glow-text mb-2 tracking-tight leading-tight" dir="ltr">
-                      PENKO TYPING
-                     </h1>
-                     <p className="text-lg sm:text-xl md:text-2xl lg:text-3xl text-cyan-400/80 font-vt323 tracking-widest uppercase">
-                       {ui.subtitle}
-                     </p>
-                  </div>
-
-                  <div className="w-full max-w-4xl lg:max-w-5xl 2xl:max-w-6xl space-y-4 sm:space-y-6">
-                    {/* Arcade-Style Language Selector */}
-                    <div className="glass-panel p-3 sm:p-6 shadow-[0_0_30px_rgba(34,211,238,0.15)] rounded-2xl border border-cyan-500/20">
-                      <h2 className="text-center text-xs sm:text-lg md:text-xl lg:text-2xl font-retro text-amber-400 uppercase mb-4 sm:mb-6 tracking-widest leading-relaxed animate-pulse">
-                        {ui.selectLang}
-                      </h2>
-
-                      {/* Compact Grid */}
-                      <div className="grid grid-cols-4 min-[480px]:grid-cols-5 md:grid-cols-7 gap-2 sm:gap-2.5 lg:gap-4 mb-4">
-                        {SORTED_LANGUAGES.map((key) => {
-                          const lang = LANGUAGES[key];
-                          const isSelected = selectedLang === lang.id;
-
-                          return (
-                            <button
-                              key={lang.id}
-                              onClick={() => setSelectedLang(lang.id)}
-                              aria-pressed={isSelected}
-                              aria-label={lang.name}
-                              className={`relative aspect-square p-1 sm:p-2 border-2 transition-all duration-200 rounded-xl flex flex-col items-center justify-center
-                                ${isSelected
-                                  ? 'bg-gradient-to-br from-cyan-400 to-cyan-600 border-amber-400 text-slate-950 shadow-[0_0_18px_rgba(34,211,238,0.6)] scale-105 font-bold'
-                                  : 'bg-slate-950/60 border-slate-800 text-cyan-300 hover:border-cyan-500 hover:bg-slate-900/80 hover:text-white'
-                                }`}
-                            >
-                              {/* Script Sample - Large */}
-                              <div className={`text-2xl sm:text-3xl md:text-4xl lg:text-6xl mb-1 lg:mb-2 font-vt323 leading-none ${isSelected ? 'text-slate-950 font-bold' : 'text-cyan-200 drop-shadow-[0_0_4px_rgba(34,211,238,0.3)]'}`}>
-                                {lang.mappings[0]?.char || 'A'}
-                              </div>
-
-                              {/* Language Code - Small */}
-                              <div className={`text-[8px] sm:text-[9px] lg:text-xs font-retro tracking-wider ${isSelected ? 'text-slate-950' : 'text-slate-500'}`}>
-                                {lang.id.slice(0, 3)}
-                              </div>
-
-                              {/* Selection Indicator */}
-                              {isSelected && (
-                                <div className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-amber-400 rounded-full animate-ping"></div>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Selected Language Name Display */}
-                      <div className="text-center py-3 px-2 bg-slate-950/80 border border-cyan-500/20 rounded-xl">
-                        <div className="font-retro text-amber-400 text-[10px] sm:text-sm lg:text-lg uppercase tracking-widest leading-relaxed">
-                          ▶ {LANGUAGES[selectedLang].name} ◀
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Selected Language Info & Controls */}
-                    <div className="glass-panel p-3 sm:p-6 rounded-2xl border border-cyan-500/20 shadow-[0_8px_32px_0_rgba(0,0,0,0.3)] space-y-4 sm:space-y-6">
-                      {/* Language Description */}
-                      <div className="p-3 sm:p-4 bg-slate-950/40 border border-cyan-500/10 rounded-xl text-center">
-                        <p className="text-lg sm:text-xl lg:text-3xl text-slate-200 font-vt323 mb-3 leading-relaxed" dir="ltr">
-                          {LANGUAGES[selectedLang].description}
-                        </p>
-                        <div className="flex flex-wrap gap-2 sm:gap-2.5 justify-center opacity-95 mt-3">
-                           {LANGUAGES[selectedLang].mappings.slice(0, 8).map(m => (
-                             <span key={m.code} className="bg-slate-900/80 border border-cyan-500/10 px-2.5 sm:px-3 lg:px-4 py-1 text-base lg:text-2xl text-cyan-300 rounded-lg shadow-sm">{m.char}</span>
-                           ))}
-                           <span className="text-slate-500 px-2 py-1 font-retro text-[9px] flex items-center">...</span>
-                        </div>
-                      </div>
-
-                      {/* Hand Toggle */}
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={showHands}
-                        className="w-full flex items-center justify-between gap-3 bg-slate-950/40 p-3 sm:p-4 rounded-xl border border-cyan-500/10 hover:bg-slate-900/60 transition duration-200"
-                        onClick={() => setShowHands(!showHands)}
-                      >
-                         <span className="text-cyan-300 font-retro text-[10px] sm:text-xs lg:text-sm uppercase tracking-wider text-start leading-relaxed">{ui.showHands}</span>
-                         <div className={`flex-none w-12 h-6 rounded-full p-1 transition-colors duration-200 ${showHands ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.5)]' : 'bg-slate-700'}`} dir="ltr">
-                            <div className={`w-4 h-4 bg-slate-950 rounded-full shadow-md transform transition-transform duration-200 ${showHands ? 'translate-x-6' : 'translate-x-0'}`}></div>
-                         </div>
-                      </button>
-
-                      {/* Lesson Level Selector */}
-                      <div className="bg-slate-950/40 p-3 sm:p-4 rounded-xl border border-cyan-500/10">
-                         <div className="text-cyan-300 font-retro text-[10px] sm:text-xs lg:text-sm uppercase tracking-wider mb-3">
-                            {levelLabels.title}
-                         </div>
-                         <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                           {lessonOptions.map(({ mode, label }) => (
-                             <button
-                               key={mode}
-                               onClick={() => setLessonMode(mode)}
-                               aria-pressed={lessonMode === mode}
-                               className={`px-3 py-2 lg:py-3 text-base lg:text-2xl font-vt323 tracking-wide border rounded-lg transition-all ${
-                                 lessonMode === mode
-                                   ? 'bg-cyan-500 text-slate-950 border-cyan-400 font-bold shadow-[0_0_8px_rgba(34,211,238,0.4)]'
-                                   : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-cyan-300 hover:border-cyan-500/50'
-                               }`}
-                             >
-                               {label}
-                             </button>
-                           ))}
-                         </div>
-                      </div>
-
-                      {/* Action Buttons */}
-                      <div className="flex gap-2 sm:gap-3">
-                         <button
-                            onClick={startGame}
-                            className="flex-1 min-w-0 py-4 lg:py-6 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-retro text-sm sm:text-lg lg:text-2xl shadow-[0_4px_12px_rgba(245,158,11,0.2)] hover:shadow-[0_4px_20px_rgba(245,158,11,0.4)] transform active:scale-[0.98] transition-all rounded-xl"
-                          >
-                            {ui.start}
-                          </button>
-                          {multiplayerService.isAvailable && (
-                            <button
-                              onClick={() => setShowMultiplayer(true)}
-                              className="flex-none px-4 sm:px-6 lg:px-8 py-4 lg:py-6 bg-slate-800 hover:bg-slate-700 text-amber-400 border border-amber-500/20 text-xl lg:text-3xl shadow-lg transform active:scale-[0.98] transition-all rounded-xl"
-                              title={ui.multiplayer}
-                              aria-label={ui.multiplayer}
-                            >
-                              ⚔️
-                            </button>
-                          )}
-                          <button
-                            onClick={() => setGameState(GameState.LEADERBOARD)}
-                            className="flex-none px-4 sm:px-6 lg:px-8 py-4 lg:py-6 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 text-xl lg:text-3xl shadow-lg transform active:scale-[0.98] transition-all rounded-xl"
-                            title={ui.leaderboard}
-                            aria-label={ui.leaderboard}
-                          >
-                            🏆
-                          </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="text-sm lg:text-lg text-slate-500 text-center flex flex-wrap justify-center gap-x-4 gap-y-1 items-center pb-2">
-                     <span>{ui.offlineCapable}</span>
-                     <span aria-hidden="true">•</span>
-                     <button onClick={() => setShowManual(true)} className="underline hover:text-cyan-400 font-retro text-[9px] tracking-wider uppercase transition">
-                        {ui.manual}
-                     </button>
-                  </div>
-                </div>
-              )}
-
-              {/* GAME OVER VIEW */}
-              {gameState === GameState.GAME_OVER && (
-                <div className="flex-1 flex flex-col items-center justify-center bg-slate-900/95 p-4 sm:p-6 md:p-8 text-center">
-
-                  {/* Title */}
-                  <h2 className="text-xl min-[400px]:text-2xl sm:text-4xl md:text-6xl font-retro text-cyan-400 glow-text mb-6 sm:mb-12 leading-relaxed">
-                    {ui.sessionComplete}
-                  </h2>
-
-                  {/* Stats Panel */}
-                  <form
-                    className="w-full max-w-2xl bg-slate-800 border-4 border-cyan-600 shadow-[8px_8px_0_rgba(0,0,0,0.5)] p-4 sm:p-8 mb-6 sm:mb-8"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      saveScore();
-                    }}
-                  >
-                    <div className="grid grid-cols-2 gap-3 sm:gap-8 mb-6 sm:mb-8">
-                      <div className="bg-slate-900/50 p-3 sm:p-6 border-2 border-amber-500/50 rounded min-w-0">
-                        <p className="text-slate-400 text-base font-vt323 uppercase mb-2">{ui.score}</p>
-                        <p className="text-2xl sm:text-4xl md:text-6xl text-amber-400 font-retro tabular-nums">{stats.score}</p>
-                      </div>
-                      <div className="bg-slate-900/50 p-3 sm:p-6 border-2 border-cyan-500/50 rounded min-w-0">
-                        <p className="text-slate-400 text-base font-vt323 uppercase mb-2">{ui.wpm}</p>
-                        <p className="text-2xl sm:text-4xl md:text-6xl text-cyan-400 font-retro tabular-nums">{stats.wpm}</p>
-                      </div>
-                    </div>
-
-                    {/* Initials Input */}
-                    <div className="border-t-2 border-slate-700 pt-4 sm:pt-6">
-                       <label htmlFor="initials" className="block text-cyan-300 font-vt323 text-lg uppercase mb-3 sm:mb-4 tracking-wider">{ui.enterInitials}</label>
-                       <input
-                         id="initials"
-                         autoFocus
-                         maxLength={3}
-                         value={playerName}
-                         onChange={(e) => setPlayerName(e.target.value.toUpperCase())}
-                         className="bg-black text-amber-400 font-retro text-2xl sm:text-3xl text-center w-44 sm:w-56 px-4 sm:px-6 py-3 sm:py-4 tracking-[0.3em] border-4 border-amber-600 focus:outline-none focus:border-amber-400 focus:shadow-[0_0_20px_rgba(251,191,36,0.4)] transition-all"
-                         placeholder="___"
-                         autoComplete="off"
-                         dir="ltr"
-                       />
-                    </div>
-                  </form>
-
-                  {/* Action Buttons */}
-                  <div className="flex flex-wrap gap-3 sm:gap-4 justify-center">
-                    <button
-                      onClick={saveScore}
-                      disabled={!playerName}
-                      className="px-5 sm:px-8 py-3 bg-amber-500 hover:bg-amber-400 disabled:bg-slate-700 disabled:text-slate-500 text-slate-900 font-retro text-xs sm:text-lg shadow-[4px_4px_0_rgba(0,0,0,0.8)] active:translate-y-1 active:shadow-none disabled:active:translate-y-0 disabled:active:shadow-[4px_4px_0_rgba(0,0,0,0.8)] transition-all"
-                    >
-                      {ui.save}
-                    </button>
-                    <button
-                      onClick={startGame}
-                      className="px-5 sm:px-8 py-3 bg-slate-700 hover:bg-slate-600 text-white font-retro text-xs sm:text-lg shadow-[4px_4px_0_rgba(0,0,0,0.8)] active:translate-y-1 active:shadow-none transition-all"
-                    >
-                      {ui.skip}
-                    </button>
-                    <button
-                      onClick={toMenu}
-                      className="px-5 sm:px-8 py-3 border-2 border-slate-600 text-slate-400 hover:text-white hover:border-slate-500 font-retro text-xs sm:text-lg shadow-[4px_4px_0_rgba(0,0,0,0.5)] active:translate-y-1 active:shadow-none transition-all"
-                    >
-                      {ui.backToMenu}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* LEADERBOARD VIEW */}
-              {gameState === GameState.LEADERBOARD && (
-                <Leaderboard
-                  entries={leaderboard}
-                  currentLanguage={selectedLang}
-                  uiLanguage={uiLang}
-                  onClose={toMenu}
-                />
-              )}
-            </div>
-         </div>
-       )}
-
+    </main>}
+    {showManual && <Manual uiLanguage={uiLang} onClose={()=>setShowManual(false)}/>}
+    {gameState===GameState.PLAYING && <GameEngine options={options} seed={seed} language={language} uiLanguage={uiLang}
+      manualShift={prefs.shift} showHands={showHands} onGameOver={finish} onExit={toMenu}/>}
+    {gameState===GameState.GAME_OVER && report && <main className="results">
+      <div className="hero"><Polar pose="jump"/><h1>{mode==="school"&&mastery===10&&report.accuracy>=goal?t.graduate:newRecord?t.record:ui.sessionComplete}</h1><p>{t[mode]} · {t[report.input]}</p></div>
+      <section>
+        {mode==='school' && <div className="award" role="status">
+          <strong>{report.accuracy>=goal?'★ '+t.praise:t.retry} · {stageTitle(stage)}</strong>
+          <span>{t.goal} ≥ {goal}% · ★ {mastery}/10</span>
+        </div>}
+        <div className="figures">
+          {[[ui.score,report.score],[t.accuracy,report.accuracy+'%'],[t.best,report.best],[ui.wpm,report.wpm]].map(([name,value])=>
+            <div key={name}>{name}<strong>{value}</strong></div>)}
+        </div>
+        <div className="actions">
+          {mode==='school' && nextStage>=0 && report.accuracy>=goal && <button className="launch" onClick={()=>start('school',nextStage)}>▶ {stageTitle(nextStage)}</button>}
+          {reviewButton(report.hits)}
+          <button className={mode==='school'&&report.accuracy<goal?'launch':'action'} onClick={()=>start()}>↻ {t.again}</button>
+          <button className="action" onClick={toMenu}>{ui.backToMenu}</button>
+        </div>
+        <KeyMap hits={report.hits} language={language} label={t.map}/>
+        <form onSubmit={saveScore}>
+          <label>{ui.enterInitials} <input maxLength={3} value={playerName} onChange={e=>setPlayerName(e.target.value)} autoComplete="off"/></label>
+          <button className="action" disabled={!playerName.trim()}>{ui.save}</button>
+        </form>
+      </section>
+    </main>}
+    {gameState===GameState.LEADERBOARD && <Leaderboard entries={leaderboard} currentLanguage={selectedLang}
+      uiLanguage={uiLang} onClose={toMenu} categoryLabel={categoryLabel}/>}
        {/* Multiplayer Connection Dialog */}
        {showMultiplayer && (
          <Suspense fallback={null}>
