@@ -1,6 +1,7 @@
 import path from 'path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { contentPolicy } from './contentPolicy';
 import { VitePWA } from 'vite-plugin-pwa';
 
 
@@ -11,6 +12,7 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    contentPolicy(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['penko-typing-icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'],
